@@ -28,4 +28,4 @@ jobs:
         run: cargo test --lib
 
       - name: Run integration tests
-        run: cargo test --test fixtures
+        run: cargo test --test integration

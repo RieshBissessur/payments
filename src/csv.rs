@@ -92,9 +92,11 @@ pub fn run(path: &Path, out: impl Write) -> Result<(), ImportError> {
         source,
     })?;
 
+    // Skips go to stderr so stdout carries only the balances CSV.
     let stderr = std::io::stderr().lock();
+    let mut log = BufWriter::new(stderr);
     let mut balances = Balances::new();
-    stream_transactions(file, &mut balances, stderr)?;
+    stream_transactions(file, &mut balances, &mut log)?;
     write_balances(&balances, out)
 }
 
@@ -102,7 +104,9 @@ pub fn run(path: &Path, out: impl Write) -> Result<(), ImportError> {
 ///
 /// # Errors
 ///
-/// Returns [`ImportError::Read`] if the input fails mid-stream.
+/// Returns [`ImportError::Read`] if the input fails mid-stream, or
+/// [`ImportError::BadHeader`] when the first row lists the expected columns
+/// in the wrong order.
 pub fn stream_transactions(
     input: impl std::io::Read,
     balances: &mut Balances,
@@ -129,8 +133,16 @@ pub fn stream_transactions(
             .map(|field| String::from_utf8_lossy(field).into_owned())
             .collect();
 
-        if index == 0 && is_header(&cells) {
-            continue;
+        if index == 0 {
+            if is_header(&cells) {
+                continue;
+            }
+
+            if is_misordered_header(&cells) {
+                return Err(ImportError::BadHeader {
+                    header: cells.join(","),
+                });
+            }
         }
 
         if is_blank(&cells) {
@@ -219,6 +231,17 @@ fn is_header(cells: &[String]) -> bool {
             .all(|(cell, expected)| cell.trim().eq_ignore_ascii_case(expected))
 }
 
+/// Whether `cells` lists exactly the expected input columns, but in the
+/// wrong order — an ordering that would silently misassign every field.
+fn is_misordered_header(cells: &[String]) -> bool {
+    cells.len() == COLUMNS_IN.len()
+        && COLUMNS_IN.iter().all(|expected| {
+            cells
+                .iter()
+                .any(|cell| cell.trim().eq_ignore_ascii_case(expected))
+        })
+}
+
 fn is_blank(cells: &[String]) -> bool {
     cells.is_empty() || (cells.len() == 1 && cells[0].trim().is_empty())
 }
@@ -250,18 +273,37 @@ fn parse_client_id(value: &str) -> Result<ClientId, ParseError> {
         return Err(ParseError::InvalidClientId(value.to_owned()));
     }
 
-    let parsed = digits
-        .parse::<u128>()
-        .map_err(|_| ParseError::ClientIdOverflow(value.to_owned()))?;
+    let mut parsed: ClientId = 0;
+    for byte in digits.bytes() {
+        parsed = parsed
+            .checked_mul(10)
+            .and_then(|next| next.checked_add(u16::from(byte - b'0')))
+            .ok_or_else(|| ParseError::ClientIdOverflow(value.to_owned()))?;
+    }
 
-    ClientId::try_from(parsed).map_err(|_| ParseError::ClientIdOverflow(value.to_owned()))
+    Ok(parsed)
 }
 
 fn parse_transaction_id(value: &str) -> Result<TransactionId, ParseError> {
     let value = value.trim();
-    value
-        .parse::<TransactionId>()
-        .map_err(|_| ParseError::InvalidTransactionId(value.to_owned()))
+    let digits = match value.strip_prefix('+') {
+        Some(digits) => digits,
+        None => value,
+    };
+
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(ParseError::InvalidTransactionId(value.to_owned()));
+    }
+
+    let mut parsed: TransactionId = 0;
+    for byte in digits.bytes() {
+        parsed = parsed
+            .checked_mul(10)
+            .and_then(|next| next.checked_add(u32::from(byte - b'0')))
+            .ok_or_else(|| ParseError::InvalidTransactionId(value.to_owned()))?;
+    }
+
+    Ok(parsed)
 }
 
 fn parse_amount(value: &str) -> Result<Amount, ParseError> {
@@ -298,24 +340,29 @@ fn parse_amount(value: &str) -> Result<Amount, ParseError> {
         return Err(ParseError::AmountPrecision(value.to_owned()));
     }
 
-    let mut scaled: u128 = 0;
+    let mut scaled: Amount = 0;
     for byte in whole.bytes() {
         scaled = scaled
             .checked_mul(10)
-            .and_then(|value| value.checked_add(u128::from(byte - b'0')))
+            .and_then(|next| next.checked_add(u64::from(byte - b'0')))
             .ok_or_else(|| ParseError::AmountOverflow(value.to_owned()))?;
     }
     scaled = scaled
         .checked_mul(10_000)
         .ok_or_else(|| ParseError::AmountOverflow(value.to_owned()))?;
 
-    let mut fractional: u128 = 0;
+    let mut fractional: Amount = 0;
     for byte in fraction.bytes() {
-        fractional = fractional * 10 + u128::from(byte - b'0');
+        fractional = fractional
+            .checked_mul(10)
+            .and_then(|next| next.checked_add(u64::from(byte - b'0')))
+            .ok_or_else(|| ParseError::AmountOverflow(value.to_owned()))?;
     }
-
+    // Pad the fraction to exactly four digits, e.g. ".5" becomes 5000.
     for _ in fraction.len()..4 {
-        fractional *= 10;
+        fractional = fractional
+            .checked_mul(10)
+            .ok_or_else(|| ParseError::AmountOverflow(value.to_owned()))?;
     }
 
     scaled = scaled
@@ -330,37 +377,32 @@ fn parse_amount(value: &str) -> Result<Amount, ParseError> {
         return Err(ParseError::NegativeAmount(value.to_owned()));
     }
 
-    i64::try_from(scaled).map_err(|_| ParseError::AmountOverflow(value.to_owned()))
+    Ok(scaled)
 }
 
 fn format_amount(amount: Amount) -> String {
-    let negative = amount < 0;
-    let magnitude = amount.unsigned_abs();
-    let whole = magnitude / 10_000;
-    let fraction = magnitude % 10_000;
+    let whole = amount / 10_000;
+    let fraction = amount % 10_000;
 
     if fraction == 0 {
-        return if negative {
-            format!("-{whole}")
-        } else {
-            whole.to_string()
-        };
+        return whole.to_string();
     }
 
     let mut text = format!("{whole}.{fraction:04}");
+    // The fraction is nonzero, so trimming zeros never reaches the dot.
     let end = text.trim_end_matches('0').len();
     text.truncate(end);
-    if negative {
-        text.insert(0, '-');
-    }
 
     text
 }
 
 fn balance_row(client: ClientId, account: &Account) -> BalanceRow {
+    // The invariant total >= held makes this exact; output must not fail.
+    let available = account.total.saturating_sub(account.held);
+
     BalanceRow {
         client,
-        available: format_amount(account.total - account.held),
+        available: format_amount(available),
         held: format_amount(account.held),
         total: format_amount(account.total),
         locked: account.locked,

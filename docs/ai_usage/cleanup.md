@@ -43,3 +43,32 @@ Link table right under the title: test_generation.md, spec_generation.md, spec_i
 Each phase section keeps your one-line description and gains a Full log: link to its markdown file.
 Added a matching Cleanup section ("Review the working solution for anything that can be removed or simplified") since cleanup.md is the fourth file in the folder and had no entry.
 Your Setup section and wording were left untouched. All links are relative (same folder), so they resolve on GitHub regardless of where the repo is cloned.
+
+## Prompt
+
+lets update the balance crate to a typed u64 for total and held where we would check for overflow since we do not expect the balances to be negative ,  Add this to the descisions and update the spec with this informations  
+
+### Response
+
+Done — Amount is now a non-negative u64, with overflow/underflow checks throughout. Everything is uncommitted for your review.
+
+Code changes (+43/−71 — net simpler)
+src/models.rs — pub type Amount = u64 with a doc comment stating the invariant: a negative balance is unrepresentable; an underflowing subtraction is a rejected operation, not a value.
+src/balances.rs:
+apply_withdrawal: the checked_sub underflow (amount > total) now maps to InsufficientFunds instead of a defensive ArithmeticOverflow — with unsigned money, "can't subtract" is "insufficient funds".
+apply_dispute/apply_resolve/apply_chargeback: underflow comments now describe what they defend — a violated total ≥ held / held ≥ amount invariant — and Reason::ArithmeticOverflow is documented as covering underflow too.
+src/csv.rs:
+Parse converts to u64 (input ceiling rises from 922,337,203,685,477.5807 to 184467440737095.1615… i.e. u64::MAX scale-4).
+format_amount lost all negative handling (no negatives can exist).
+balance_row computes available with saturating_sub — a violated invariant formats as 0 rather than panicking mid-stream (clippy suggested this form).
+Tests
+Removed the two tests whose negative states are now unrepresentable: withdrawal_underflow_is_defensively_ignored and the negative format_amount cases.
+Reworked resolve_underflow/chargeback_underflow to construct u64-representable invariant violations (held < disputed amount) — the defensive tripwires still fire.
+Overflow tests moved to the u64 boundary (1844674407370955.1615 accepted, .1616 rejected).
+Result: 131 unit + 6 integration + 1 fixture (all 41 pairs byte-identical) passed; fmt, clippy -D warnings, and rustdoc -D warnings clean.
+
+Docs
+docs/decisions.md — new decision entry: balances as u64 scale-4, invariant made structural by the type, checked arithmetic skips any overflow/underflow row, with a note that i64 previously enforced non-negativity only by convention.
+docs/spec.md — money row (u64, non-negative by construction), parse limit, total field type, sufficiency-check paragraph rewritten around unsigned arithmetic, output section, and invariant §9.1 now cite the type-level guarantee.
+docs/design.md — the one-line i64 mention updated to match (kept docs consistent since it states the same decision).
+Everything is in the working tree — say the word and I'll prepare the commit for your review.

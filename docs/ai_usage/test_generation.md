@@ -17,6 +17,29 @@ Done — `tests/data/` now holds **33 input/expected pairs** plus a `README.md` 
 
 A Rust test harness can iterate with `include_str!` over globbed `tests/data/*.input.csv` stems, or you can drive it through the binary. Want me to sketch the parameterized test harness in `tests/` next?
 
+## Prompt
+
+roll the edge cases into  the  into a single test suite , also we have no tests testing the actual CLI lets add some to the integration  and ensure this also runs on the CI 
+
+## Result
+
+CI pins --test fixtures, so I'll consolidate everything into one tests/integration.rs suite (fixture replay + edge cases + new CLI tests) and update CI, README accordingly. First the merged suite:
+
+Single integration suite
+tests/integration.rs (new) — one test binary with three organized modules:
+fixtures — the existing fixture harness (byte-exact balances + optional *.expected.log skip-reason pinning), unchanged behavior
+edge_cases — the 6 malformed/missed-transaction tests (balances and skip log), moved over as-is
+cli — 6 new tests driving the real binary via CARGO_BIN_EXE_payments:
+success path: exit 0, balances on stdout, empty stderr
+no arguments → exit 2, usage: payments <tx.csv> on stderr
+extra arguments → exit 2 with usage
+missing file → exit 1, error: could not open input file… on stderr, empty stdout
+rejected rows → logged to stderr while stdout stays clean (exit 0)
+case-insensitive input end-to-end (DEPOSIT/dIsPuTe/ChArGeBaCk → locked account)
+Deleted tests/edge_cases.rs and tests/fixtures.rs — everything lives in the one suite now.
+CI
+.github/workflows/ci.yml: the integration step now runs cargo test --test integration (the exact command verified above).
+
 
 ## Additional Steps
 

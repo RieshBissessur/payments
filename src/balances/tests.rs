@@ -275,7 +275,7 @@ fn deposit_overflow_is_ignored_and_leaves_state_unchanged() {
 fn monetary_transactions_require_a_positive_amount() {
     let mut balances = Balances::new();
 
-    for amount in [None, Some(0), Some(-1)] {
+    for amount in [None, Some(0)] {
         let row = transaction(TransactionKind::Deposit, 1, 1, amount);
         assert_eq!(
             balances.apply(&row),
@@ -537,7 +537,6 @@ fn locked_account_ignores_every_transaction_kind() {
 fn transaction_amount_accepts_only_positive_values() {
     assert_eq!(transaction_amount(&deposit(1, 1, 1)), Some(1));
     assert_eq!(transaction_amount(&deposit(1, 1, 0)), None);
-    assert_eq!(transaction_amount(&deposit(1, 1, -1)), None);
     assert_eq!(
         transaction_amount(&transaction(TransactionKind::Deposit, 1, 1, None)),
         None
@@ -578,22 +577,6 @@ fn duplicate_check_precedes_the_locked_check_for_monetary_rows() {
         balances.apply(&deposit(1, 1, 10_000)),
         Outcome::Ignored(Reason::Duplicate)
     );
-}
-
-#[test]
-fn withdrawal_underflow_is_defensively_ignored() {
-    let mut balances = Balances::new();
-    balances.accounts.insert(1, account(Amount::MIN, 0, false));
-
-    assert_eq!(
-        balances.apply(&withdrawal(1, 1, 1)),
-        Outcome::Ignored(Reason::ArithmeticOverflow)
-    );
-    assert_eq!(
-        balances.accounts.get(&1),
-        Some(&account(Amount::MIN, 0, false))
-    );
-    assert!(!balances.is_consumed(1));
 }
 
 #[test]
@@ -657,16 +640,14 @@ fn resolve_underflow_is_defensively_ignored() {
             disputed: true,
         },
     );
-    balances.accounts.insert(1, account(0, Amount::MIN, false));
+    // Invalid state: held must be >= the disputed amount.
+    balances.accounts.insert(1, account(0, 0, false));
 
     assert_eq!(
         balances.apply(&resolve(1, 1)),
         Outcome::Ignored(Reason::ArithmeticOverflow)
     );
-    assert_eq!(
-        balances.accounts.get(&1),
-        Some(&account(0, Amount::MIN, false))
-    );
+    assert_eq!(balances.accounts.get(&1), Some(&account(0, 0, false)));
     assert_eq!(
         balances.history.get(&1).map(|entry| entry.disputed),
         Some(true)
@@ -712,6 +693,23 @@ fn chargeback_after_resolve_is_not_disputed() {
 }
 
 #[test]
+fn resolve_after_a_chargeback_of_the_same_tx_reports_unknown_tx() {
+    let mut balances = Balances::new();
+
+    assert_eq!(balances.apply(&deposit(1, 1, 10_000)), Outcome::Applied);
+    assert_eq!(balances.apply(&dispute(1, 1)), Outcome::Applied);
+    assert_eq!(balances.apply(&chargeback(1, 1)), Outcome::Applied);
+
+    // The chargeback removed the tx from history, so the resolve reports
+    // unknown_tx rather than locked or not_disputed.
+    assert_eq!(
+        balances.apply(&resolve(1, 1)),
+        Outcome::Ignored(Reason::UnknownTx)
+    );
+    assert_eq!(balances.accounts.get(&1), Some(&account(0, 0, true)));
+}
+
+#[test]
 fn chargeback_without_an_account_falls_back_to_unknown_tx() {
     let mut balances = Balances::new();
     balances.history.insert(
@@ -742,16 +740,14 @@ fn chargeback_underflow_is_defensively_ignored() {
             disputed: true,
         },
     );
-    balances.accounts.insert(1, account(1, Amount::MIN, false));
+    // Invalid state: held must be >= the disputed amount.
+    balances.accounts.insert(1, account(1, 0, false));
 
     assert_eq!(
         balances.apply(&chargeback(1, 1)),
         Outcome::Ignored(Reason::ArithmeticOverflow)
     );
-    assert_eq!(
-        balances.accounts.get(&1),
-        Some(&account(1, Amount::MIN, false))
-    );
+    assert_eq!(balances.accounts.get(&1), Some(&account(1, 0, false)));
     assert!(balances.history.contains_key(&1));
     assert!(!balances.is_consumed(1));
 }

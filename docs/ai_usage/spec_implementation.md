@@ -163,4 +163,4 @@ No commit or push made.
 
 ## Manual Corrections
 
-The ApplyError struct seems to be redundant and is folded into the Reason struct. Dispute, Resolve and Chargeback tx ownership is updated to be checked before looking to apply transaction details. We ensure the same client who deposited/withdrew is the one who owns the other transaction.
+The ApplyError struct seems to be redundant and is folded into the Reason struct. Dispute, Resolve and Chargeback tx ownership is updated to be checked before looking to apply transaction details. We ensure the same client who deposited/withdrew is the one who owns the other transaction. Inconistent overflow checking for parsting numbers were done which have been standardised to use checked functions.

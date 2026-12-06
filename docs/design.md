@@ -6,7 +6,7 @@
 - Stream entries from CSV one at a time and map to a transaction with validation.
 - Apply create user entry if this is the first deposit if not apply to the existing balance depending on type.
 - User Balances store total, held and locked. available is never stored; it is always derived as available = total - held, and this must hold after every applied transaction.
-- Amounts are i64 counts of 1/10,000ths (fixed point, scale 4), so arithmetic is exact and no precision is lost.
+- Amounts are unsigned 64-bit counts of 1/10,000ths (fixed point, scale 4), so arithmetic is exact and no precision is lost; balances are non-negative by construction and checked arithmetic rejects overflow or underflow.
 - Successfully applied deposits and withdrawals are added to a history as well as an indicator if a transaction is being disputed.
 - Unsuccessfully applied transactions are logged and ignored.
 - Once all transactions are processed, user balances are written to a CSV.

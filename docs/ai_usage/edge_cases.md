@@ -76,3 +76,26 @@ Two of my new tests failed on first run — both were mistakes in my test inputs
 Not covered: other Unicode whitespace variants beyond NBSP (e.g. thin space U+2009 is non-ASCII whitespace and would be rejected like ZWSP — the ZWSP test documents that posture). The docs/ai_usage/edgecases.md stub is still yours and untouched.
 
 Changes are in the working tree for your review — say the word when you want them committed.
+
+
+## Prompt
+
+Can asset on the Skip reasons in the intergration tests
+
+## Response
+
+1. Skip logs for all 41 fixtures
+Every .input.csv now has a matching .expected.log — 25 non-empty, 16 empty (nothing rejected). I verified each log by hand against the spec's rule table (§6 semantics, §10.2/§10.3 precedence, the rejected-orderings list) before writing, using the binary output only as a cross-check. All 41 matched, including the subtle ones:
+
+order_resolve_after_chargeback → unknown_tx, not locked (chargeback removed the tx from history)
+invalid_withdrawal_no_account → dispute-class rows report unknown_tx before any account/locked check
+order_idempotent_resent → three duplicate rows even with different amounts and kinds
+invalid_dispute_other_client_tx → wrong_client for dispute and resolve and chargeback (ownership precedes state)
+
+2. Mandatory log comparison
+tests/integration.rs — the fixture harness no longer skips when a log is missing: a missing .expected.log is reported as a failure ("every fixture must pin its skip log"), so a new fixture cannot skip reason-pinning.
+
+3. README
+Updated to state every fixture pins its log.
+
+Result: 137 unit + 14 integration passed; fmt, clippy -D warnings, rustdoc clean.

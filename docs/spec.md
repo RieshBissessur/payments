@@ -21,7 +21,7 @@ exhausted, client balances are written as CSV to stdout.
 
 | Value | Representation | Constraint |
 |---|---|---|
-| Money | `i64` counts of 1/10,000 (fixed point, scale 4) | ≥ 0 for input amounts; balances never negative |
+| Money | `u64` counts of 1/10,000 (fixed point, scale 4), non-negative by construction | Input amounts must be positive; negative rows rejected at parse. A negative balance is unrepresentable. |
 | Client ID | `u16` | values > 65535 are invalid (`invalid_client_overflow`) |
 | Transaction ID | global namespace, unique per **successfully applied** transaction | uniqueness is across all clients and types (`invalid_duplicate_tx_id`) |
 
@@ -41,6 +41,9 @@ dispute,1,1
    **first row** is examined: if its trimmed fields are exactly
    `type, client, tx, amount` (whitespace tolerated around fields) it is
    stripped; otherwise it is processed as a transaction like every other row.
+   A first row that lists all four column names **in the wrong order** fails
+   the whole import (`invalid_header_order`) — positional field parsing
+   would otherwise silently misassign every row.
    An input without a header is fully processed (`format_no_header`).
    Blank lines are skipped (`format_blank_lines_skipped`).
 2. **Field count** — deposit/withdrawal rows: exactly 4 fields. Dispute/
@@ -57,7 +60,7 @@ dispute,1,1
    decimal places (`invalid_amount_precision`); strictly positive, so zero and
    negative amounts are invalid — a zero transaction signifies an issue with
    the transaction **[clarified]** (`invalid_amount_negative`,
-   `invalid_zero_amount`). The parsed value must not overflow the i64 1/10,000
+   `invalid_zero_amount`). The parsed value must not overflow the u64 1/10,000
    representation.
 
 Whitespace padding around fields is tolerated (`format_whitespace_padding`).
@@ -69,7 +72,7 @@ Per client (`BTreeMap<u16, Account>` for deterministic output ordering):
 
 | Field | Meaning |
 |---|---|
-| `total` | lifetime net funds (i64, 1/10,000ths) |
+| `total` | lifetime net funds (u64, 1/10,000ths) |
 | `held` | sum of amounts under active dispute |
 | `locked` | true after a chargeback; permanent for the run |
 
@@ -116,9 +119,11 @@ arithmetic overflow **[clarified]** skips the row (balances untouched).
 the subtraction itself, requiring the remainder to still cover `held`.
 A chargeback of a deposit performs no sufficiency check: it reduces `total`
 and `held` by the same amount, so `available` is unchanged, and the
-subtractions cannot go negative while the invariants hold
-(`total ≥ held`, and `held ≥ amount` for any disputed entry). No operation
-may drive `available` or `total` negative.
+subtractions cannot underflow while the invariants hold
+(`total ≥ held`, and `held ≥ amount` for any disputed entry). Amounts are
+unsigned, so a negative `available` or `total` is unrepresentable: any
+subtraction that would go below zero is rejected by the checked arithmetic
+and skips the row.
 
 Explicitly rejected orderings (all fixture-pinned):
 
@@ -173,13 +178,15 @@ client,available,held,total,locked
   never `3.5000` (`format_amount_canonical_output`).
 - `locked` printed as `true`/`false`.
 - Header always printed, even for empty input (`format_header_only`).
-- Values are never negative by construction.
+- Values are `u64` and never negative: the type makes a negative balance
+  unrepresentable (`format_amount_canonical_output`).
 
 ## 9. End-to-end invariant
 
 For every applied transaction the assertions hold:
 
-1. `total − held ≥ 0` and `total ≥ 0`.
+1. `total − held ≥ 0` and `total ≥ 0` — guaranteed by the unsigned `u64`
+   amount type; checked arithmetic rejects any operation that would underflow.
 2. Every tx ID in the deposit/withdrawal history maps to exactly one existing
    deposit/withdrawal, and the history's ID set is a subset of the permanent
    seen-set (consumed IDs are a superset of history IDs).

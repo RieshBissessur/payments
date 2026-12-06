@@ -1,6 +1,7 @@
 # Decisions
 
 - Amounts will be represented and worked with in 10^4.
+- Amounts and balances are stored as unsigned 64-bit values (`u64`, scale 4). Balances are never expected to be negative, so the type makes that invariant structural: a negative balance is unrepresentable. All arithmetic uses checked operations — a deposit that would exceed `u64::MAX`, or a withdrawal/resolve/chargeback that would subtract below zero, skips the row and leaves balances untouched. (Previously `i64`, where "never negative" was enforced only by convention and checked arithmetic.)
 - We will use a B-Tree to store balances in-memory rather than an external db for the sake of solution simplicity as well as for consistent output ordering on event replay without sorting. Likewise deposits and withdrawal history will also be stored in an in-memory HashMap.
 - Any issue with transactions data or applying a transaction will skip the transaction. This can be retried later with the same ID.
 - Our transaction history is only for withdrawal and deposits to facilitate the chargeback flow rather than a ledger of attempts or all successfully processed transactions including disputes, resolves and chargebacks

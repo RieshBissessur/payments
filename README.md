@@ -56,20 +56,23 @@ row 3: insufficient_funds
 cargo build --release   # binary at target/release/payments
 cargo test              # unit tests + integration tests
 cargo test --lib        # unit tests only
-cargo test --test fixtures  # integration tests only
+cargo test --test integration  # integration tests only
 ```
 
 - Unit tests live next to the code in `src/*/tests.rs`.
-- The integration test (`tests/fixtures.rs`) replays every fixture in
-  `tests/data/*.input.csv` and compares the balances CSV against its
-  `*.expected.csv`; fixtures that also ship a `*.expected.log` additionally
-  pin the exact skip reasons for every rejected row.
+- The single integration suite (`tests/integration.rs`) covers three layers:
+  fixture replay of every `tests/data/*.input.csv` against its
+  `*.expected.csv` **and** its `*.expected.log` skip reasons (every fixture
+  pins its log, empty where nothing is rejected), edge-case tests asserting
+  balances **and** skip logs for malformed or missed transactions, and CLI
+  tests driving the real binary to verify exit codes and stdout/stderr
+  separation.
 
 ## CI
 
 `.github/workflows/ci.yml` builds the release binary, then runs the unit tests
-and the fixture-driven integration tests on every push to `master` and on pull
-requests.
+and the integration suite (fixtures, edge cases, and CLI tests) on every push
+to `master` and on pull requests.
 
 ## Documentation
 

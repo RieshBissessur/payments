@@ -3,7 +3,10 @@
 use serde::Serialize;
 
 /// Money amount in 1/10,000ths.
-pub type Amount = i64;
+///
+/// Unsigned: balances and parsed amounts are never negative, so an
+/// underflowing subtraction is a rejected operation rather than a value.
+pub type Amount = u64;
 
 /// Client identifier.
 pub type ClientId = u16;
@@ -103,6 +106,12 @@ pub enum ImportError {
     Write(csv::Error),
     /// Flushing the output failed.
     Finish(std::io::Error),
+    /// Input header listed the expected columns in the wrong order, so
+    /// positional field parsing would silently misassign them.
+    BadHeader {
+        /// The header row as it appeared in the input.
+        header: String,
+    },
 }
 
 impl std::fmt::Display for ImportError {
@@ -113,6 +122,10 @@ impl std::fmt::Display for ImportError {
             }
             Self::Read(_) => write!(f, "reading input failed"),
             Self::Write(_) | Self::Finish(_) => write!(f, "writing output failed"),
+            Self::BadHeader { header } => write!(
+                f,
+                "input header columns are out of order: {header} (expected type,client,tx,amount)"
+            ),
         }
     }
 }
@@ -124,6 +137,7 @@ impl std::error::Error for ImportError {
             Self::Read(err) => Some(err),
             Self::Write(err) => Some(err),
             Self::Finish(err) => Some(err),
+            Self::BadHeader { .. } => None,
         }
     }
 }

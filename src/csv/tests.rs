@@ -27,6 +27,14 @@ fn process_log(input: &str) -> String {
     String::from_utf8(log).expect("log should be UTF-8")
 }
 
+/// Streams `input` expecting a hard failure, returning the error.
+fn stream_error(input: &str) -> ImportError {
+    let mut balances = Balances::new();
+    let mut log = Vec::new();
+    stream_transactions(Cursor::new(input.as_bytes()), &mut balances, &mut log)
+        .expect_err("streaming should fail")
+}
+
 /// Streams `input` and returns the balances CSV, so tests can assert both
 /// the applied output and the skip reasons via [`process_log`].
 fn process_output(input: &str) -> String {
@@ -243,17 +251,17 @@ fn deserialize_rejects_zero_amount() {
 
 #[test]
 fn deserialize_accepts_largest_fixed_point_amount() {
-    let tx = deserialize_transaction(&cells(&["deposit", "1", "1", "922337203685477.5807"]))
-        .expect("i64::MAX fixed-point value should be valid");
+    let tx = deserialize_transaction(&cells(&["deposit", "1", "1", "1844674407370955.1615"]))
+        .expect("u64::MAX fixed-point value should be valid");
 
-    assert_eq!(tx.amount, Some(i64::MAX));
+    assert_eq!(tx.amount, Some(u64::MAX));
 }
 
 #[test]
 fn deserialize_rejects_amount_overflow() {
-    let err = parse_error(&["deposit", "1", "1", "922337203685477.5808"]);
+    let err = parse_error(&["deposit", "1", "1", "1844674407370955.1616"]);
 
-    assert!(matches!(err, ParseError::AmountOverflow(value) if value == "922337203685477.5808"));
+    assert!(matches!(err, ParseError::AmountOverflow(value) if value == "1844674407370955.1616"));
 }
 
 #[test]
@@ -273,7 +281,6 @@ fn format_amount_trims_trailing_zeros() {
     assert_eq!(format_amount(10_000), "1");
     assert_eq!(format_amount(12_340), "1.234");
     assert_eq!(format_amount(15_000), "1.5");
-    assert_eq!(format_amount(-15_000), "-1.5");
 }
 
 #[test]
@@ -428,7 +435,7 @@ fn deserialize_reports_zero_before_negativity_for_negative_zero() {
 }
 
 #[test]
-fn deserialize_rejects_amounts_beyond_u128_during_accumulation() {
+fn deserialize_rejects_amounts_beyond_u64_during_accumulation() {
     let err = parse_error(&[
         "deposit",
         "1",
@@ -476,13 +483,6 @@ fn stream_logs_ignored_reasons() {
         process_log("deposit,1,1,2.0\ndispute,1,1\nchargeback,1,1\nwithdrawal,1,2,1.0\n"),
         "row 4: locked\n"
     );
-}
-
-#[test]
-fn format_amount_handles_negative_fractions() {
-    assert_eq!(format_amount(-1), "-0.0001");
-    assert_eq!(format_amount(-12_340), "-1.234");
-    assert_eq!(format_amount(-10_000), "-1");
 }
 
 #[test]
@@ -569,10 +569,58 @@ fn stream_skips_an_uppercase_header_row() {
 }
 
 #[test]
-fn stream_rejects_a_reordered_header_row_as_data() {
+fn stream_fails_on_a_reordered_header_row() {
+    let err = stream_error("client,type,tx,amount\n");
+
+    assert!(matches!(err, ImportError::BadHeader { header } if header == "client,type,tx,amount"));
+}
+
+#[test]
+fn stream_fails_on_any_header_permutation() {
+    for input in ["tx,client,type,amount\n", "amount,tx,client,type\n"] {
+        let err = stream_error(input);
+
+        assert!(
+            matches!(err, ImportError::BadHeader { .. }),
+            "header {input:?} should be rejected"
+        );
+    }
+}
+
+#[test]
+fn stream_fails_on_a_misordered_header_regardless_of_case() {
+    let err = stream_error("CLIENT,TYPE,TX,AMOUNT\n");
+
+    assert!(matches!(err, ImportError::BadHeader { .. }));
+}
+
+#[test]
+fn stream_fails_on_a_misordered_header_with_whitespace_padding() {
+    let err = stream_error("  client ,  type ,tx , amount \n");
+
+    assert!(matches!(err, ImportError::BadHeader { header } if header == "client,type,tx,amount"));
+}
+
+#[test]
+fn stream_fails_before_applying_any_row_after_a_misordered_header() {
+    let mut balances = Balances::new();
+    let mut log = Vec::new();
+    let err = stream_transactions(
+        Cursor::new(b"client,type,tx,amount\ndeposit,1,1,1.5\n".as_slice()),
+        &mut balances,
+        &mut log,
+    );
+
+    assert!(matches!(err, Err(ImportError::BadHeader { .. })));
+    assert!(balances.accounts().next().is_none());
+    assert!(String::from_utf8(log).is_ok_and(|log| log.is_empty()));
+}
+
+#[test]
+fn stream_treats_a_misordered_header_after_the_first_row_as_data() {
     assert_eq!(
-        process_log("client,type,tx,amount\n"),
-        "row 1: invalid_unknown_type: client\n"
+        process_log("deposit,1,1,1.0\nclient,type,tx,amount\n"),
+        "row 2: invalid_unknown_type: client\n"
     );
 }
 

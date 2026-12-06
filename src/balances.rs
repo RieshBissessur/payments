@@ -164,10 +164,10 @@ impl Balances {
         };
 
         // `available >= amount` collapses into one subtraction: the remainder
-        // must still cover the held funds.
+        // must still cover the held funds. Underflow means the amount
+        // exceeded every fund the account has.
         let Some(total) = account.total.checked_sub(amount) else {
-            // defensive: underflow cannot happen for validated state
-            return Outcome::Ignored(Reason::ArithmeticOverflow);
+            return Outcome::Ignored(Reason::InsufficientFunds);
         };
 
         if total < account.held {
@@ -189,11 +189,13 @@ impl Balances {
         }
 
         let amount = entry.amount;
+        // defensive: the entry exists, so its account must too
         let Some(account) = self.accounts.get_mut(&transaction.client) else {
             return Outcome::Ignored(Reason::UnknownTx);
         };
 
         let Some(available) = account.total.checked_sub(account.held) else {
+            // defensive: the invariant total >= held was violated
             return Outcome::Ignored(Reason::ArithmeticOverflow);
         };
 
@@ -220,13 +222,14 @@ impl Balances {
         }
 
         let amount = entry.amount;
+        // defensive: the entry exists, so its account must too
         let Some(account) = self.accounts.get_mut(&transaction.client) else {
             return Outcome::Ignored(Reason::UnknownTx);
         };
 
         // invariant: held >= amount for any disputed entry.
         let Some(held) = account.held.checked_sub(amount) else {
-            // defensive: underflow cannot happen while the invariant holds
+            // defensive: the invariant held >= amount was violated
             return Outcome::Ignored(Reason::ArithmeticOverflow);
         };
 
@@ -246,6 +249,7 @@ impl Balances {
 
         let amount = entry.amount;
         let kind = entry.kind;
+        // defensive: the entry exists, so its account must too
         let Some(account) = self.accounts.get_mut(&transaction.client) else {
             return Outcome::Ignored(Reason::UnknownTx);
         };
@@ -262,13 +266,15 @@ impl Balances {
 
         // invariant: held >= amount for any disputed entry.
         let Some(held) = account.held.checked_sub(amount) else {
-            // defensive: underflow cannot happen while the invariant holds
+            // defensive: the invariant held >= amount was violated
             return Outcome::Ignored(Reason::ArithmeticOverflow);
         };
 
         account.total = total;
         account.held = held;
         account.locked = true;
+        // The entry leaves history so the tx can never be disputed again;
+        // `seen` keeps the ID reserved forever.
         self.history.remove(&transaction.tx_id);
         Outcome::Applied
     }
