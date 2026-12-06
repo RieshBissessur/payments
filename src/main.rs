@@ -1,7 +1,17 @@
 //! Entry point for the payments engine.
 
+use std::env;
 use std::process::ExitCode;
 
+use payments::csv::run;
+
 fn main() -> ExitCode {
-    ExitCode::SUCCESS
+    let (Some(path), None) = (env::args_os().nth(1), env::args_os().nth(2)) else {
+        return ExitCode::from(2);
+    };
+
+    match run(path.as_ref(), &mut std::io::stdout().lock()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(_) => ExitCode::FAILURE,
+    }
 }

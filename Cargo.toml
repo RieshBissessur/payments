@@ -8,7 +8,8 @@ description = "Payments processor from csv transactions"
 readme = "README.md"
 
 [dependencies]
-
+csv = "1"
+serde = { version = "1", features = ["derive"] }
 
 [lints.rust]
 unsafe_code = "forbid"
