@@ -37,7 +37,8 @@ fn fixture_pairs(data_dir: &Path) -> Vec<(PathBuf, PathBuf)> {
         .collect()
 }
 
-fn process(input: &Path) -> String {
+/// Processes one fixture, returning `(balances_csv, skip_log)`.
+fn process(input: &Path) -> (String, String) {
     let file = fs::File::open(input).expect("fixture input should open");
     let mut balances = Balances::new();
     let mut log = Vec::new();
@@ -47,7 +48,10 @@ fn process(input: &Path) -> String {
     let mut output = Vec::new();
     write_balances(&balances, &mut output).expect("balances should write");
 
-    String::from_utf8(output).expect("balances output should be UTF-8")
+    (
+        String::from_utf8(output).expect("balances output should be UTF-8"),
+        String::from_utf8(log).expect("skip log should be UTF-8"),
+    )
 }
 
 #[test]
@@ -64,7 +68,7 @@ fn every_fixture_matches_its_expected_balances() {
     let mut failures = Vec::new();
 
     for (input, expected_path) in pairs {
-        let actual = process(&input);
+        let (actual, actual_log) = process(&input);
         let expected =
             fs::read_to_string(&expected_path).expect("expected fixture output should be readable");
 
@@ -73,6 +77,27 @@ fn every_fixture_matches_its_expected_balances() {
                 "{}\nexpected:\n{expected}\nactual:\n{actual}",
                 input.display()
             ));
+        }
+
+        // Skip reasons are only pinned when the fixture ships one.
+        let log_path = input.with_file_name(format!(
+            "{}.expected.log",
+            input
+                .file_name()
+                .and_then(|name| name.to_str())
+                .and_then(|name| name.strip_suffix(".input.csv"))
+                .expect("fixture should have a UTF-8 file name ending in .input.csv")
+        ));
+        if log_path.exists() {
+            let expected_log =
+                fs::read_to_string(&log_path).expect("expected fixture log should be readable");
+
+            if actual_log != expected_log {
+                failures.push(format!(
+                    "{}\nexpected log:\n{expected_log}\nactual log:\n{actual_log}",
+                    log_path.display()
+                ));
+            }
         }
     }
 

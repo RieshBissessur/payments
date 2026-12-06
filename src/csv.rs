@@ -216,7 +216,7 @@ fn is_header(cells: &[String]) -> bool {
         && cells
             .iter()
             .zip(COLUMNS_IN)
-            .all(|(cell, expected)| cell.trim() == expected)
+            .all(|(cell, expected)| cell.trim().eq_ignore_ascii_case(expected))
 }
 
 fn is_blank(cells: &[String]) -> bool {
@@ -228,13 +228,14 @@ fn log_skip(log_out: &mut impl Write, row: usize, reason: impl fmt::Display) {
 }
 
 fn parse_transaction_kind(value: &str) -> Result<TransactionKind, ParseError> {
-    match value {
+    let normalized = value.to_ascii_lowercase();
+    match normalized.as_str() {
         "deposit" => Ok(TransactionKind::Deposit),
         "withdrawal" => Ok(TransactionKind::Withdrawal),
         "dispute" => Ok(TransactionKind::Dispute),
         "resolve" => Ok(TransactionKind::Resolve),
         "chargeback" => Ok(TransactionKind::Chargeback),
-        other => Err(ParseError::UnknownTransactionType(other.to_owned())),
+        _ => Err(ParseError::UnknownTransactionType(value.to_owned())),
     }
 }
 

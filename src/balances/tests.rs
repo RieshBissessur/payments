@@ -777,3 +777,63 @@ fn chargeback_of_a_withdrawal_rejects_total_overflow() {
     );
     assert!(balances.history.contains_key(&2));
 }
+
+#[test]
+fn clients_are_isolated_from_each_other() {
+    let mut balances = Balances::new();
+
+    assert_eq!(balances.apply(&deposit(1, 1, 30_000)), Outcome::Applied);
+    assert_eq!(balances.apply(&deposit(2, 2, 10_000)), Outcome::Applied);
+    assert_eq!(balances.apply(&withdrawal(2, 3, 4_000)), Outcome::Applied);
+    assert_eq!(balances.apply(&dispute(1, 1)), Outcome::Applied);
+
+    assert_eq!(
+        balances.accounts.get(&1),
+        Some(&account(30_000, 30_000, false))
+    );
+    assert_eq!(balances.accounts.get(&2), Some(&account(6_000, 0, false)));
+    assert!(!balances.accounts.contains_key(&3));
+
+    // A failed interaction with client 1 does not touch client 2.
+    assert_eq!(
+        balances.apply(&dispute(2, 1)),
+        Outcome::Ignored(Reason::TransactionNotOwned {
+            tx: 1,
+            expected: 2,
+            actual: 1,
+        })
+    );
+    assert_eq!(balances.accounts.get(&2), Some(&account(6_000, 0, false)));
+}
+
+#[test]
+fn interleaved_client_activity_keeps_per_client_state() {
+    let mut balances = Balances::new();
+
+    assert_eq!(balances.apply(&deposit(1, 1, 20_000)), Outcome::Applied);
+    assert_eq!(balances.apply(&deposit(2, 2, 50_000)), Outcome::Applied);
+    assert_eq!(balances.apply(&deposit(3, 3, 10_000)), Outcome::Applied);
+    assert_eq!(balances.apply(&withdrawal(1, 4, 5_000)), Outcome::Applied);
+    assert_eq!(balances.apply(&dispute(2, 2)), Outcome::Applied);
+    assert_eq!(balances.apply(&chargeback(2, 2)), Outcome::Applied);
+    assert_eq!(
+        balances.apply(&deposit(2, 5, 8_000)),
+        Outcome::Ignored(Reason::Locked)
+    );
+    assert_eq!(balances.apply(&withdrawal(3, 6, 10_000)), Outcome::Applied);
+    assert_eq!(balances.apply(&deposit(3, 7, 2_500)), Outcome::Applied);
+
+    assert_eq!(balances.accounts.get(&1), Some(&account(15_000, 0, false)));
+    assert_eq!(balances.accounts.get(&2), Some(&account(0, 0, true)));
+    assert_eq!(balances.accounts.get(&3), Some(&account(2_500, 0, false)));
+}
+
+#[test]
+fn withdrawal_of_the_exact_available_succeeds() {
+    let mut balances = Balances::new();
+
+    assert_eq!(balances.apply(&deposit(1, 1, 10_000)), Outcome::Applied);
+    assert_eq!(balances.apply(&withdrawal(1, 2, 10_000)), Outcome::Applied);
+
+    assert_eq!(balances.accounts.get(&1), Some(&account(0, 0, false)));
+}

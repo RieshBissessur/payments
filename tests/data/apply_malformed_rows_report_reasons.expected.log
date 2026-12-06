@@ -1,0 +1,6 @@
+row 2: invalid_amount_not_numeric: abc
+row 3: invalid_ids_not_numeric: client=x
+row 4: invalid_unknown_type: transfer
+row 5: invalid_field_count: 3 fields
+row 7: duplicate
+row 8: insufficient_funds

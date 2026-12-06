@@ -27,6 +27,20 @@ fn process_log(input: &str) -> String {
     String::from_utf8(log).expect("log should be UTF-8")
 }
 
+/// Streams `input` and returns the balances CSV, so tests can assert both
+/// the applied output and the skip reasons via [`process_log`].
+fn process_output(input: &str) -> String {
+    let mut balances = Balances::new();
+    let mut log = Vec::new();
+    stream_transactions(Cursor::new(input.as_bytes()), &mut balances, &mut log)
+        .expect("streaming should not fail");
+
+    let mut out = Vec::new();
+    write_balances(&balances, &mut out).expect("balances should write");
+
+    String::from_utf8(out).expect("output should be UTF-8")
+}
+
 fn account(total: Amount, held: Amount, locked: bool) -> Account {
     Account {
         total,
@@ -515,6 +529,143 @@ fn run_reports_open_failures() {
 }
 
 #[test]
+fn deserialize_rejects_negative_and_decimal_clients() {
+    for value in ["-1", "1.5"] {
+        let err = parse_error(&["deposit", value, "1", "1.0"]);
+        assert!(
+            matches!(err, ParseError::InvalidClientId(rejected) if rejected == value),
+            "client {value:?} should be rejected"
+        );
+    }
+}
+
+#[test]
+fn deserialize_rejects_decimal_transaction_id() {
+    let err = parse_error(&["deposit", "1", "1.0", "1.0"]);
+
+    assert!(matches!(err, ParseError::InvalidTransactionId(value) if value == "1.0"));
+}
+
+#[test]
+fn deserialize_rejects_empty_amount_on_monetary_rows() {
+    let err = parse_error(&["deposit", "1", "1", ""]);
+
+    assert!(matches!(err, ParseError::InvalidAmount(value) if value.is_empty()));
+}
+
+#[test]
+fn stream_handles_an_empty_input() {
+    assert_eq!(process_log(""), "");
+}
+
+#[test]
+fn stream_ignores_whitespace_only_lines() {
+    assert_eq!(process_log("  \n\t\ndeposit,1,1,1.0\n"), "");
+}
+
+#[test]
+fn stream_skips_an_uppercase_header_row() {
+    assert_eq!(process_log("TYPE,CLIENT,TX,AMOUNT\n"), "");
+}
+
+#[test]
+fn stream_rejects_a_reordered_header_row_as_data() {
+    assert_eq!(
+        process_log("client,type,tx,amount\n"),
+        "row 1: invalid_unknown_type: client\n"
+    );
+}
+
+#[test]
+fn stream_rejects_a_header_row_with_an_extra_column() {
+    assert_eq!(
+        process_log("type,client,tx,amount,extra\n"),
+        "row 1: invalid_field_count: 5 fields\n"
+    );
+}
+
+#[test]
+fn stream_rejects_a_header_row_missing_a_column() {
+    assert_eq!(
+        process_log("type,client,tx\n"),
+        "row 1: invalid_unknown_type: type\n"
+    );
+}
+
+#[test]
+fn stream_rejects_column_names_in_data_positions() {
+    assert_eq!(
+        process_log("deposit,client,tx,amount\n"),
+        "row 1: invalid_ids_not_numeric: client=client\n"
+    );
+}
+
+#[test]
+fn stream_rejects_a_row_with_a_trailing_empty_field() {
+    assert_eq!(
+        process_log("deposit,1,1,1.0,\n"),
+        "row 1: invalid_field_count: 5 fields\n"
+    );
+}
+
+#[test]
+fn stream_rejects_a_thousands_separated_amount() {
+    assert_eq!(
+        process_log("deposit,1,1,1,5\n"),
+        "row 1: invalid_field_count: 5 fields\n"
+    );
+}
+
+#[test]
+fn stream_rejects_an_empty_amount_on_a_monetary_row() {
+    assert_eq!(
+        process_log("deposit,1,1,\n"),
+        "row 1: invalid_amount_not_numeric: \n"
+    );
+}
+
+#[test]
+fn stream_accepts_mixed_case_transaction_kinds() {
+    assert_eq!(
+        process_output("dEpOsIt,1,1,1.5\ndIsPuTe,1,1\nChArGeBaCk,1,1\n"),
+        "client,available,held,total,locked\n1,0,0,0,true\n"
+    );
+}
+
+#[test]
+fn stream_treats_an_uppercase_header_after_the_first_row_as_data() {
+    assert_eq!(
+        process_log("deposit,1,1,1.0\nTYPE,CLIENT,TX,AMOUNT\n"),
+        "row 2: invalid_unknown_type: TYPE\n"
+    );
+}
+
+#[test]
+fn stream_rejects_signed_and_decimal_clients() {
+    assert_eq!(
+        process_log("deposit,-1,1,1.0\ndeposit,1.5,2,1.0\n"),
+        "row 1: invalid_ids_not_numeric: client=-1\n\
+         row 2: invalid_ids_not_numeric: client=1.5\n"
+    );
+}
+
+#[test]
+fn stream_rejects_decimal_transaction_ids() {
+    assert_eq!(
+        process_log("deposit,1,1.0,1.0\n"),
+        "row 1: invalid_ids_not_numeric: tx=1.0\n"
+    );
+}
+
+#[test]
+fn stream_rejects_a_row_quoted_as_a_single_field() {
+    assert_eq!(
+        process_log("\"deposit,1,1,1.0\"\n"),
+        "row 1: invalid_field_count: 1 fields\n"
+    );
+}
+
+#[test]
 fn run_processes_an_input_file() {
     let path = std::env::temp_dir().join(format!("payments-run-{}.csv", std::process::id()));
     std::fs::write(&path, "type,client,tx,amount\ndeposit,1,1,1.5\n")
@@ -528,5 +679,131 @@ fn run_processes_an_input_file() {
     assert_eq!(
         String::from_utf8(out).expect("output should be UTF-8"),
         "client,available,held,total,locked\n1,1.5,0,1.5,false\n"
+    );
+}
+
+#[test]
+fn deserialize_accepts_uppercase_kinds() {
+    assert_eq!(
+        deserialize_transaction(&cells(&["DEPOSIT", "1", "1", "1.0"]))
+            .expect("uppercase deposit should be valid")
+            .kind,
+        TransactionKind::Deposit
+    );
+    assert_eq!(
+        deserialize_transaction(&cells(&["WITHDRAWAL", "1", "1", "1.0"]))
+            .expect("uppercase withdrawal should be valid")
+            .kind,
+        TransactionKind::Withdrawal
+    );
+}
+
+#[test]
+fn deserialize_accepts_uppercase_and_mixed_case_dispute_class_kinds() {
+    for (kind, expected) in [
+        ("DISPUTE", TransactionKind::Dispute),
+        ("ResOlve", TransactionKind::Resolve),
+        ("ChArGeBaCk", TransactionKind::Chargeback),
+    ] {
+        let tx = deserialize_transaction(&cells(&[kind, "1", "1"]))
+            .unwrap_or_else(|err| panic!("kind {kind} should be valid: {err}"));
+
+        assert_eq!(tx.kind, expected);
+    }
+}
+
+#[test]
+fn deserialize_reports_the_original_casing_of_unknown_types() {
+    let err = parse_error(&["TRANSFER", "1", "1", "1.0"]);
+
+    assert!(matches!(err, ParseError::UnknownTransactionType(value) if value == "TRANSFER"));
+}
+
+#[test]
+fn stream_accepts_uppercase_headers() {
+    assert_eq!(process_log("TYPE,CLIENT,TX,AMOUNT\n"), "");
+}
+
+#[test]
+fn stream_accepts_a_mixed_case_header_row() {
+    assert_eq!(process_log("Type,Client,Tx,Amount\n"), "");
+}
+
+#[test]
+fn stream_accepts_uppercase_transaction_kinds() {
+    assert_eq!(
+        process_output("DEPOSIT,1,1,1.5\nWITHDRAWAL,1,2,0.5\n"),
+        "client,available,held,total,locked\n1,1,0,1,false\n"
+    );
+}
+
+#[test]
+fn stream_accepts_a_utf8_bom_before_the_header() {
+    assert_eq!(
+        process_output("\u{feff}type,client,tx,amount\ndeposit,1,1,1.5\n"),
+        "client,available,held,total,locked\n1,1.5,0,1.5,false\n"
+    );
+}
+
+#[test]
+fn stream_accepts_a_utf8_bom_before_the_first_data_row() {
+    assert_eq!(
+        process_output("\u{feff}deposit,1,1,1.5\n"),
+        "client,available,held,total,locked\n1,1.5,0,1.5,false\n"
+    );
+}
+
+#[test]
+fn stream_skips_a_bom_only_file() {
+    assert_eq!(
+        process_output("\u{feff}"),
+        "client,available,held,total,locked\n"
+    );
+}
+
+#[test]
+fn stream_accepts_crlf_line_endings() {
+    assert_eq!(
+        process_output("type,client,tx,amount\r\ndeposit,1,1,1.5\r\nwithdrawal,1,2,0.5\r\n"),
+        "client,available,held,total,locked\n1,1,0,1,false\n"
+    );
+}
+
+#[test]
+fn stream_accepts_lone_carriage_returns() {
+    assert_eq!(
+        process_output("deposit,1,1,1.5\rwithdrawal,1,2,0.5\r"),
+        "client,available,held,total,locked\n1,1,0,1,false\n"
+    );
+}
+
+#[test]
+fn stream_accepts_input_without_a_trailing_newline() {
+    assert_eq!(
+        process_output("deposit,1,1,1.5"),
+        "client,available,held,total,locked\n1,1.5,0,1.5,false\n"
+    );
+}
+
+#[test]
+fn stream_accepts_nbsp_padding_around_fields() {
+    assert_eq!(
+        process_output("\u{a0}deposit\u{a0},1,1,\u{a0}1.5\u{a0}\n"),
+        "client,available,held,total,locked\n1,1.5,0,1.5,false\n"
+    );
+}
+
+#[test]
+fn stream_accepts_an_nbsp_padded_header() {
+    assert_eq!(process_log("\u{a0}type\u{a0}, client ,tx,amount\n"), "");
+}
+
+#[test]
+fn stream_rejects_a_zero_width_space_in_a_kind() {
+    // ZWSP is invisible but not whitespace, so it must be reported rather
+    // than silently accepted.
+    assert_eq!(
+        process_log("\u{200b}deposit,1,1,1.0\n"),
+        "row 1: invalid_unknown_type: \u{200b}deposit\n"
     );
 }

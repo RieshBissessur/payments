@@ -45,6 +45,12 @@ Update documentations and other repo cleanup
 
 Full log: [cleanup.md](cleanup.md)
 
+### Edge Cases
+
+Update documentations and other repo cleanup
+
+Full log: [edge_cases.md](edge_cases.md)
+
 
 ## General Corrections
 

@@ -190,7 +190,6 @@ impl Balances {
 
         let amount = entry.amount;
         let Some(account) = self.accounts.get_mut(&transaction.client) else {
-            // unreachable: the history entry implies the account
             return Outcome::Ignored(Reason::UnknownTx);
         };
 
@@ -222,7 +221,6 @@ impl Balances {
 
         let amount = entry.amount;
         let Some(account) = self.accounts.get_mut(&transaction.client) else {
-            // unreachable: the history entry implies the account
             return Outcome::Ignored(Reason::UnknownTx);
         };
 
@@ -249,7 +247,6 @@ impl Balances {
         let amount = entry.amount;
         let kind = entry.kind;
         let Some(account) = self.accounts.get_mut(&transaction.client) else {
-            // unreachable: the history entry implies the account
             return Outcome::Ignored(Reason::UnknownTx);
         };
 

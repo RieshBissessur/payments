@@ -62,7 +62,8 @@ cargo test --test fixtures  # integration tests only
 - Unit tests live next to the code in `src/*/tests.rs`.
 - The integration test (`tests/fixtures.rs`) replays every fixture in
   `tests/data/*.input.csv` and compares the balances CSV against its
-  `*.expected.csv`.
+  `*.expected.csv`; fixtures that also ship a `*.expected.log` additionally
+  pin the exact skip reasons for every rejected row.
 
 ## CI
 
@@ -74,14 +75,11 @@ requests.
 
 | Document                                                     | Contents                                                                        |
 | ------------------------------------------------------------ | ------------------------------------------------------------------------------- |
-| [docs/spec.md](docs/spec.md)                                 | Authoritative functional spec: semantics, invariants, skip reasons, key flows    |
-| [docs/design.md](docs/design.md)                             | High-level design and the transaction state machine                              |
-| [docs/decisions.md](docs/decisions.md)                       | Key implementation decisions and their rationale                                 |
-| [docs/assumptions.md](docs/assumptions.md)                   | Assumptions taken where the original problem statement was ambiguous             |
-| [docs/ai_usage/general.md](docs/ai_usage/general.md)         | How AI tools were used across the project                                        |
-| [docs/ai_usage/spec_generation.md](docs/ai_usage/spec_generation.md)       | Generating the functional spec from the design and test cases       |
-| [docs/ai_usage/test_generation.md](docs/ai_usage/test_generation.md)       | Generating input/output test cases and fixtures                     |
-| [docs/ai_usage/spec_implementation.md](docs/ai_usage/spec_implementation.md) | Implementing the spec and the running implementation log           |
+| [docs/spec.md](docs/spec.md)                                 | Authoritative functional spec: semantics, invariants, skip reasons, key flows   |
+| [docs/design.md](docs/design.md)                             | High-level design and the transaction state machine                             |
+| [docs/decisions.md](docs/decisions.md)                       | Key implementation decisions and their rationale                                |
+| [docs/assumptions.md](docs/assumptions.md)                   | Assumptions taken where the original problem statement was ambiguous            |
+| [docs/ai_usage/general.md](docs/ai_usage/general.md)         | How AI tools were used across the project and links to other AI usage           |
 
 ## Development
 
