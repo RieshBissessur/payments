@@ -13,7 +13,8 @@ exhausted, client balances are written as CSV to stdout.
 ## 2. CLI contract **[clarified]**
 
 - Input: file path in `argv[1]`. Read failures (missing file, unreadable, I/O
-  error mid-stream) are fatal: exit non-zero.
+  error mid-stream) are fatal: exit 1. Bad usage (missing or extra arguments)
+  exits 2 with a usage line.
 - Output: balances CSV on stdout.
 - Rejected rows are **not** fatal; processing continues.
 
@@ -23,11 +24,11 @@ exhausted, client balances are written as CSV to stdout.
 |---|---|---|
 | Money | `u64` counts of 1/10,000 (fixed point, scale 4), non-negative by construction | Input amounts must be positive; negative rows rejected at parse. A negative balance is unrepresentable. |
 | Client ID | `u16` | values > 65535 are invalid (`invalid_client_overflow`) |
-| Transaction ID | global namespace, unique per **successfully applied** transaction | uniqueness is across all clients and types (`invalid_duplicate_tx_id`) |
+| Transaction ID | `u32`, global namespace, unique per **successfully applied** transaction | uniqueness is across all clients and types (`invalid_duplicate_tx_id`); values beyond `u32` are invalid |
 
 ## 4. Input format
 
-Header: `type, client, tx, amount`. Dispute-class rows have no amount:
+Header: `type,client,tx,amount`. Dispute-class rows have no amount:
 
 ```
 type,client,tx,amount
@@ -37,13 +38,14 @@ dispute,1,1
 
 ### Row parsing and validation (reject → skip with reason)
 
-1. **Header detection** — **[clarified]**: the header is optional. Only the
+1. **Header detection** — **[clarified]**: the header is optional and matched
+   case-insensitively. Only the
    **first row** is examined: if its trimmed fields are exactly
-   `type, client, tx, amount` (whitespace tolerated around fields) it is
+   `type,client,tx,amount` (whitespace tolerated around fields) it is
    stripped; otherwise it is processed as a transaction like every other row.
    A first row that lists all four column names **in the wrong order** fails
-   the whole import (`invalid_header_order`) — positional field parsing
-   would otherwise silently misassign every row.
+   the whole import ("input header columns are out of order") — positional
+   field parsing would otherwise silently misassign every row.
    An input without a header is fully processed (`format_no_header`).
    Blank lines are skipped (`format_blank_lines_skipped`).
 2. **Field count** — deposit/withdrawal rows: exactly 4 fields. Dispute/
@@ -53,7 +55,7 @@ dispute,1,1
    ignored (`format_dispute_amount_ignored`). A 5th field on any row, or fewer
    than 3 fields, is malformed.
 3. **Type** — one of `deposit`, `withdrawal`, `dispute`, `resolve`, `chargeback`
-   (`invalid_unknown_type`).
+   (`invalid_unknown_type`), matched case-insensitively.
 4. **IDs** — client and tx must parse; client must fit `u16`
    (`invalid_ids_not_numeric`).
 5. **Amount** (deposits/withdrawals only) — must parse as decimal; at most 4
@@ -104,7 +106,8 @@ Transaction ID consumption — **[clarified]**:
 ## 6. Transaction semantics
 
 All preconditions are checked against current state; any unmet precondition or
-arithmetic overflow **[clarified]** skips the row (balances untouched).
+arithmetic overflow or underflow **[clarified]** skips the row (balances
+untouched).
 
 | Type | Precondition | Effect on success |
 |---|---|---|

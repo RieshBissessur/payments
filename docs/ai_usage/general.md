@@ -11,11 +11,13 @@ AI usage across this project. Full prompt/response logs per phase:
 
 ## Setup
 
-- Harness OpenCode with GLM 5.2, Claude and DeepSeek models
+- Harness OpenCode with GLM 5.3, Claude and DeepSeek models
 - Skills used are in my registered marketplace - https://github.com/RieshBissessur/skills
   - These include skills for branching, committing, creating MRs, checking pipelines and guidelines on writing rust with convetions
   - Skills are registered globally on machine. Claude marketplace registation added to repo since open code does not have a similar method
   - Skills are hand rolled and either auto invoked or explitly called depending on model and ask.
+  - Commit and Pushing including crafting commit messages done for all commits often after changes are reviewed and have changes made by me.
+  - Repo initalization, documentation and AGENT.md, actions , precommit-hooks and test data generations done by agents
 
 
 ## General Prompting

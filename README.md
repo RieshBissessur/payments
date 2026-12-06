@@ -20,6 +20,9 @@ cargo run -- transactions.csv > accounts.csv
 - Skipped rows are not failures: the run still exits `0` and writes balances for
   everything that applied. Exit codes: `0` success, `1` processing failure, `2`
   bad usage.
+- Transaction types and the header row are matched case-insensitively, so
+  `DEPOSIT,1,1,1.0` is valid. The header is optional; if the first row lists all
+  four column names in the wrong order the import fails with exit 1.
 - A release build behaves identically:
   `target/release/payments transactions.csv > accounts.csv`.
 

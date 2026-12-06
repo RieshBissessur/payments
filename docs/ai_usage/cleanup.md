@@ -72,3 +72,30 @@ docs/decisions.md — new decision entry: balances as u64 scale-4, invariant mad
 docs/spec.md — money row (u64, non-negative by construction), parse limit, total field type, sufficiency-check paragraph rewritten around unsigned arithmetic, output section, and invariant §9.1 now cite the type-level guarantee.
 docs/design.md — the one-line i64 mention updated to match (kept docs consistent since it states the same decision).
 Everything is in the working tree — say the word and I'll prepare the commit for your review.
+
+
+## Prompt
+
+Do a final run over all the documents not ai usage for spelling , etc and any updates for the README?
+
+## Response 
+
+docs/spec.md — 5 fixes (the important one first)
+Removed the phantom invalid_header_order tag — no such string exists anywhere; the actual message is "input header columns are out of order: … (expected type,client,tx,amount)", which the spec now quotes. (If you'd rather have the tag in the message itself, that's a small code change + test update — say the word.)
+Transaction ID row now states u32 — the value-domain table said "global namespace" but never named the type, even though >u32 is rejected and tested.
+"arithmetic overflow skips the row" → "arithmetic overflow or underflow" (u64 semantics).
+§2 exit codes aligned with README: exit 1 for failures, exit 2 for bad usage with a usage line.
+Header/type matching documented as case-insensitive; canonical header spelled type,client,tx,amount (was space-padded).
+docs/design.md — grammar + a wrong example
+Fixed "Apply create user entry if this is the first deposit if not apply…" → "Apply: create a user entry for the client's first deposit; otherwise apply to the existing balance depending on the transaction type."
+The example stream was impossible: it withdrew 2.0 against a 1.0 deposit (insufficient funds) and charged back tx 1 from client 2 (wrong client), with output that matched neither. Replaced with a 7-row stream using all five transaction kinds that I ran through the real binary — output 1,1.5,0,1.5,false / 2,0,0,0,true, empty skip log, exactly as now documented.
+Removed a stray tab and trailing space.
+docs/assumptions.md
+"Transaction IDs can only be shown once" → "used once"; added the missing period on "can be disputed."
+docs/decisions.md
+Two implemented decisions were never recorded: case-insensitive matching and the strict first-row header order. Added; merged the overlapping header bullets into one.
+README.md
+Added usage bullets: case-insensitive input (DEPOSIT,1,1,1.0 works), optional header, and misordered-header → exit 1.
+Checked and clean
+README commands/links (cargo test --test integration ✓, docs table links ✓), spec §10 mermaid flows vs. implementation ✓, no other spelling errors in spec/README/decisions.
+Result: 139 unit + 14 integration tests still green (docs-only changes). Ready to prepare the commit for your review.
