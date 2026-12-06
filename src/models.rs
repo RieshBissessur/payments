@@ -15,7 +15,7 @@ pub type ClientId = u16;
 pub type TransactionId = u32;
 
 /// Transaction kind.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransactionKind {
     /// Deposit funds.
     Deposit,
@@ -30,7 +30,7 @@ pub enum TransactionKind {
 }
 
 /// Kind of entry recorded in deposit/withdrawal history.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LedgerKind {
     /// Deposit entry.
     Deposit,
@@ -39,7 +39,7 @@ pub enum LedgerKind {
 }
 
 /// A validated transaction.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct Transaction {
     /// Transaction kind.
     pub kind: TransactionKind,
@@ -52,7 +52,7 @@ pub struct Transaction {
 }
 
 /// In-memory state for one client.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, PartialEq, Eq, Default)]
 pub struct Account {
     /// Lifetime net funds.
     pub total: Amount,
@@ -63,7 +63,7 @@ pub struct Account {
 }
 
 /// An applied deposit or withdrawal.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct HistoryEntry {
     /// Owning client.
     pub client: ClientId,
@@ -76,7 +76,7 @@ pub struct HistoryEntry {
 }
 
 /// One output row in the balances CSV.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct BalanceRow {
     /// Client identifier.
     pub client: ClientId,

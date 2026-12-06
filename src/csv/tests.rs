@@ -657,6 +657,23 @@ fn stream_rejects_a_row_with_a_trailing_empty_field() {
 }
 
 #[test]
+fn stream_rejects_a_wide_row_and_keeps_streaming() {
+    let wide = vec!["x"; 1_000].join(",");
+    assert_eq!(
+        process_log(&format!("{wide}\ndeposit,1,1,1.0\n")),
+        "row 1: invalid_field_count: 1000 fields\n"
+    );
+}
+
+#[test]
+fn stream_rejects_a_wide_first_row_without_header_logic() {
+    // Even if the extra columns contain the header names, a wider-than-
+    // schema first row is a field-count rejection, not a header match.
+    let wide = format!("{},extra\n", COLUMNS_IN.join(","));
+    assert_eq!(process_log(&wide), "row 1: invalid_field_count: 5 fields\n");
+}
+
+#[test]
 fn stream_rejects_a_thousands_separated_amount() {
     assert_eq!(
         process_log("deposit,1,1,1,5\n"),

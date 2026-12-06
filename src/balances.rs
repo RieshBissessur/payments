@@ -100,8 +100,9 @@ impl Balances {
                 }
             }
             TransactionKind::Dispute | TransactionKind::Resolve | TransactionKind::Chargeback => {
-                let Some(entry) = self.history.get(&transaction.tx_id) else {
-                    return Outcome::Ignored(Reason::UnknownTx);
+                let entry = match self.history.get(&transaction.tx_id) {
+                    Some(entry) => entry,
+                    None => return Outcome::Ignored(Reason::UnknownTx),
                 };
 
                 if entry.client != transaction.client {
@@ -140,13 +141,15 @@ impl Balances {
     }
 
     fn apply_deposit(&mut self, transaction: &Transaction) -> Outcome {
-        let Some(amount) = transaction_amount(transaction) else {
-            return Outcome::Ignored(Reason::InvalidAmount);
+        let amount = match transaction_amount(transaction) {
+            Some(amount) => amount,
+            None => return Outcome::Ignored(Reason::InvalidAmount),
         };
 
         let account = self.accounts.entry(transaction.client).or_default();
-        let Some(total) = account.total.checked_add(amount) else {
-            return Outcome::Ignored(Reason::ArithmeticOverflow);
+        let total = match account.total.checked_add(amount) {
+            Some(total) => total,
+            None => return Outcome::Ignored(Reason::ArithmeticOverflow),
         };
 
         account.total = total;
@@ -155,19 +158,22 @@ impl Balances {
     }
 
     fn apply_withdrawal(&mut self, transaction: &Transaction) -> Outcome {
-        let Some(amount) = transaction_amount(transaction) else {
-            return Outcome::Ignored(Reason::InvalidAmount);
+        let amount = match transaction_amount(transaction) {
+            Some(amount) => amount,
+            None => return Outcome::Ignored(Reason::InvalidAmount),
         };
 
-        let Some(account) = self.accounts.get_mut(&transaction.client) else {
-            return Outcome::Ignored(Reason::UnknownAccount(transaction.client));
+        let account = match self.accounts.get_mut(&transaction.client) {
+            Some(account) => account,
+            None => return Outcome::Ignored(Reason::UnknownAccount(transaction.client)),
         };
 
         // `available >= amount` collapses into one subtraction: the remainder
         // must still cover the held funds. Underflow means the amount
         // exceeded every fund the account has.
-        let Some(total) = account.total.checked_sub(amount) else {
-            return Outcome::Ignored(Reason::InsufficientFunds);
+        let total = match account.total.checked_sub(amount) {
+            Some(total) => total,
+            None => return Outcome::Ignored(Reason::InsufficientFunds),
         };
 
         if total < account.held {
@@ -180,8 +186,9 @@ impl Balances {
     }
 
     fn apply_dispute(&mut self, transaction: &Transaction) -> Outcome {
-        let Some(entry) = self.history.get_mut(&transaction.tx_id) else {
-            return Outcome::Ignored(Reason::UnknownTx);
+        let entry = match self.history.get_mut(&transaction.tx_id) {
+            Some(entry) => entry,
+            None => return Outcome::Ignored(Reason::UnknownTx),
         };
 
         if entry.disputed {
@@ -190,21 +197,24 @@ impl Balances {
 
         let amount = entry.amount;
         // defensive: the entry exists, so its account must too
-        let Some(account) = self.accounts.get_mut(&transaction.client) else {
-            return Outcome::Ignored(Reason::UnknownTx);
+        let account = match self.accounts.get_mut(&transaction.client) {
+            Some(account) => account,
+            None => return Outcome::Ignored(Reason::UnknownTx),
         };
 
-        let Some(available) = account.total.checked_sub(account.held) else {
+        let available = match account.total.checked_sub(account.held) {
             // defensive: the invariant total >= held was violated
-            return Outcome::Ignored(Reason::ArithmeticOverflow);
+            None => return Outcome::Ignored(Reason::ArithmeticOverflow),
+            Some(available) => available,
         };
 
         if available < amount {
             return Outcome::Ignored(Reason::InsufficientFunds);
         }
 
-        let Some(held) = account.held.checked_add(amount) else {
-            return Outcome::Ignored(Reason::ArithmeticOverflow);
+        let held = match account.held.checked_add(amount) {
+            Some(held) => held,
+            None => return Outcome::Ignored(Reason::ArithmeticOverflow),
         };
 
         account.held = held;
@@ -213,8 +223,9 @@ impl Balances {
     }
 
     fn apply_resolve(&mut self, transaction: &Transaction) -> Outcome {
-        let Some(entry) = self.history.get_mut(&transaction.tx_id) else {
-            return Outcome::Ignored(Reason::UnknownTx);
+        let entry = match self.history.get_mut(&transaction.tx_id) {
+            Some(entry) => entry,
+            None => return Outcome::Ignored(Reason::UnknownTx),
         };
 
         if !entry.disputed {
@@ -223,14 +234,16 @@ impl Balances {
 
         let amount = entry.amount;
         // defensive: the entry exists, so its account must too
-        let Some(account) = self.accounts.get_mut(&transaction.client) else {
-            return Outcome::Ignored(Reason::UnknownTx);
+        let account = match self.accounts.get_mut(&transaction.client) {
+            Some(account) => account,
+            None => return Outcome::Ignored(Reason::UnknownTx),
         };
 
         // invariant: held >= amount for any disputed entry.
-        let Some(held) = account.held.checked_sub(amount) else {
+        let held = match account.held.checked_sub(amount) {
             // defensive: the invariant held >= amount was violated
-            return Outcome::Ignored(Reason::ArithmeticOverflow);
+            None => return Outcome::Ignored(Reason::ArithmeticOverflow),
+            Some(held) => held,
         };
 
         account.held = held;
@@ -239,8 +252,9 @@ impl Balances {
     }
 
     fn apply_chargeback(&mut self, transaction: &Transaction) -> Outcome {
-        let Some(entry) = self.history.get(&transaction.tx_id) else {
-            return Outcome::Ignored(Reason::UnknownTx);
+        let entry = match self.history.get(&transaction.tx_id) {
+            Some(entry) => entry,
+            None => return Outcome::Ignored(Reason::UnknownTx),
         };
 
         if !entry.disputed {
@@ -250,8 +264,9 @@ impl Balances {
         let amount = entry.amount;
         let kind = entry.kind;
         // defensive: the entry exists, so its account must too
-        let Some(account) = self.accounts.get_mut(&transaction.client) else {
-            return Outcome::Ignored(Reason::UnknownTx);
+        let account = match self.accounts.get_mut(&transaction.client) {
+            Some(account) => account,
+            None => return Outcome::Ignored(Reason::UnknownTx),
         };
 
         let total = match kind {
@@ -259,15 +274,17 @@ impl Balances {
             LedgerKind::Withdrawal => account.total.checked_add(amount),
         };
 
-        let Some(total) = total else {
+        let total = match total {
             // defensive: overflow cannot happen for validated state
-            return Outcome::Ignored(Reason::ArithmeticOverflow);
+            None => return Outcome::Ignored(Reason::ArithmeticOverflow),
+            Some(total) => total,
         };
 
         // invariant: held >= amount for any disputed entry.
-        let Some(held) = account.held.checked_sub(amount) else {
+        let held = match account.held.checked_sub(amount) {
             // defensive: the invariant held >= amount was violated
-            return Outcome::Ignored(Reason::ArithmeticOverflow);
+            None => return Outcome::Ignored(Reason::ArithmeticOverflow),
+            Some(held) => held,
         };
 
         account.total = total;

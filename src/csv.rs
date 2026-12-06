@@ -128,6 +128,18 @@ pub fn stream_transactions(
             }
         };
 
+        // defensive: over-wide rows are rejected
+        if record.len() > COLUMNS_IN.len() {
+            log_skip(
+                &mut log_out,
+                index + 1,
+                &ParseError::InvalidFieldCount {
+                    count: record.len(),
+                },
+            );
+            continue;
+        }
+
         let cells: Vec<String> = record
             .iter()
             .map(|field| String::from_utf8_lossy(field).into_owned())
@@ -184,8 +196,9 @@ pub fn deserialize_transaction(cells: &[String]) -> Result<Transaction, ParseErr
 
     let amount = match kind {
         TransactionKind::Deposit | TransactionKind::Withdrawal => {
-            let Some(amount) = amount else {
-                return Err(ParseError::InvalidFieldCount { count: cells.len() });
+            let amount = match amount {
+                Some(amount) => amount,
+                None => return Err(ParseError::InvalidFieldCount { count: cells.len() }),
             };
             Some(parse_amount(amount.trim())?)
         }
@@ -275,10 +288,13 @@ fn parse_client_id(value: &str) -> Result<ClientId, ParseError> {
 
     let mut parsed: ClientId = 0;
     for byte in digits.bytes() {
-        parsed = parsed
+        parsed = match parsed
             .checked_mul(10)
             .and_then(|next| next.checked_add(u16::from(byte - b'0')))
-            .ok_or_else(|| ParseError::ClientIdOverflow(value.to_owned()))?;
+        {
+            Some(next) => next,
+            None => return Err(ParseError::ClientIdOverflow(value.to_owned())),
+        };
     }
 
     Ok(parsed)
@@ -297,10 +313,13 @@ fn parse_transaction_id(value: &str) -> Result<TransactionId, ParseError> {
 
     let mut parsed: TransactionId = 0;
     for byte in digits.bytes() {
-        parsed = parsed
+        parsed = match parsed
             .checked_mul(10)
             .and_then(|next| next.checked_add(u32::from(byte - b'0')))
-            .ok_or_else(|| ParseError::InvalidTransactionId(value.to_owned()))?;
+        {
+            Some(next) => next,
+            None => return Err(ParseError::InvalidTransactionId(value.to_owned())),
+        };
     }
 
     Ok(parsed)
@@ -342,32 +361,41 @@ fn parse_amount(value: &str) -> Result<Amount, ParseError> {
 
     let mut scaled: Amount = 0;
     for byte in whole.bytes() {
-        scaled = scaled
+        scaled = match scaled
             .checked_mul(10)
             .and_then(|next| next.checked_add(u64::from(byte - b'0')))
-            .ok_or_else(|| ParseError::AmountOverflow(value.to_owned()))?;
+        {
+            Some(next) => next,
+            None => return Err(ParseError::AmountOverflow(value.to_owned())),
+        };
     }
-    scaled = scaled
-        .checked_mul(10_000)
-        .ok_or_else(|| ParseError::AmountOverflow(value.to_owned()))?;
+    scaled = match scaled.checked_mul(10_000) {
+        Some(scaled) => scaled,
+        None => return Err(ParseError::AmountOverflow(value.to_owned())),
+    };
 
     let mut fractional: Amount = 0;
     for byte in fraction.bytes() {
-        fractional = fractional
+        fractional = match fractional
             .checked_mul(10)
             .and_then(|next| next.checked_add(u64::from(byte - b'0')))
-            .ok_or_else(|| ParseError::AmountOverflow(value.to_owned()))?;
+        {
+            Some(next) => next,
+            None => return Err(ParseError::AmountOverflow(value.to_owned())),
+        };
     }
     // Pad the fraction to exactly four digits, e.g. ".5" becomes 5000.
     for _ in fraction.len()..4 {
-        fractional = fractional
-            .checked_mul(10)
-            .ok_or_else(|| ParseError::AmountOverflow(value.to_owned()))?;
+        fractional = match fractional.checked_mul(10) {
+            Some(fractional) => fractional,
+            None => return Err(ParseError::AmountOverflow(value.to_owned())),
+        };
     }
 
-    scaled = scaled
-        .checked_add(fractional)
-        .ok_or_else(|| ParseError::AmountOverflow(value.to_owned()))?;
+    scaled = match scaled.checked_add(fractional) {
+        Some(scaled) => scaled,
+        None => return Err(ParseError::AmountOverflow(value.to_owned())),
+    };
 
     if scaled == 0 {
         return Err(ParseError::ZeroAmount);
