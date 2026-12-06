@@ -1,0 +1,21 @@
+# Build artifacts
+/target/
+**/target/
+
+# Local secrets / generated files (never committed)
+.env
+.env.local
+
+# Editors / IDEs
+.vscode/
+.zed/
+.idea/
+*.swp
+*.swo
+
+# AI
+.claude/settings.local.json
+
+# OS
+.DS_Store
+Thumbs.db

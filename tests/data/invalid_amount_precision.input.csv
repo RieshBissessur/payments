@@ -1,0 +1,4 @@
+type,client,tx,amount
+deposit,1,1,1.23456
+deposit,1,2,1.2345
+deposit,2,3,2.5

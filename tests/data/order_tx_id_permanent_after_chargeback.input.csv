@@ -1,0 +1,5 @@
+type,client,tx,amount
+deposit,1,1,2.0
+dispute,1,1
+chargeback,1,1
+deposit,2,1,3.0

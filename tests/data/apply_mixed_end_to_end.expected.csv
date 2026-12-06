@@ -1,0 +1,4 @@
+client,available,held,total,locked
+1,0.5,0,0.5,true
+2,1.25,0,1.25,false
+3,2.75,0,2.75,false
