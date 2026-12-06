@@ -1,4 +1,4 @@
-use std::io::Cursor;
+use std::io::{self, Cursor, Read, Write};
 
 use super::*;
 use crate::balances::Balances;
@@ -32,6 +32,38 @@ fn account(total: Amount, held: Amount, locked: bool) -> Account {
         total,
         held,
         locked,
+    }
+}
+
+struct FailingWriter;
+
+impl Write for FailingWriter {
+    fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+        Err(io::Error::other("write boom"))
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+struct FailingFlush;
+
+impl Write for FailingFlush {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Err(io::Error::other("flush boom"))
+    }
+}
+
+struct FailingReader;
+
+impl Read for FailingReader {
+    fn read(&mut self, _buf: &mut [u8]) -> io::Result<usize> {
+        Err(io::Error::other("read boom"))
     }
 }
 
@@ -324,4 +356,177 @@ fn stream_treats_header_after_first_row_as_data() {
 #[test]
 fn stream_ignores_dispute_amount_column() {
     assert_eq!(process_log("deposit,1,1,1.0\ndispute,1,1,abc\n"), "");
+}
+
+#[test]
+fn deserialize_accepts_leading_plus_on_client() {
+    let tx = deserialize_transaction(&cells(&["deposit", "+42", "1", "1.0"]))
+        .expect("plus-prefixed client should be valid");
+
+    assert_eq!(tx.client, 42);
+}
+
+#[test]
+fn deserialize_rejects_empty_client() {
+    let err = parse_error(&["deposit", "", "1", "1.0"]);
+
+    assert!(matches!(err, ParseError::InvalidClientId(value) if value.is_empty()));
+}
+
+#[test]
+fn deserialize_rejects_plus_only_client() {
+    let err = parse_error(&["deposit", "+", "1", "1.0"]);
+
+    assert!(matches!(err, ParseError::InvalidClientId(value) if value == "+"));
+}
+
+#[test]
+fn deserialize_rejects_empty_transaction_id() {
+    let err = parse_error(&["deposit", "1", "", "1.0"]);
+
+    assert!(matches!(err, ParseError::InvalidTransactionId(value) if value.is_empty()));
+}
+
+#[test]
+fn deserialize_rejects_transaction_id_overflow() {
+    let err = parse_error(&["deposit", "1", "4294967296", "1.0"]);
+
+    assert!(matches!(err, ParseError::InvalidTransactionId(value) if value == "4294967296"));
+}
+
+#[test]
+fn deserialize_rejects_malformed_amounts() {
+    for value in ["", "+", "-", ".", "1.2.3", "-+1"] {
+        let err = parse_error(&["deposit", "1", "1", value]);
+        assert!(
+            matches!(err, ParseError::InvalidAmount(rejected) if rejected == value),
+            "amount {value:?} should be rejected"
+        );
+    }
+}
+
+#[test]
+fn deserialize_reports_zero_before_negativity_for_negative_zero() {
+    assert!(matches!(
+        parse_error(&["deposit", "1", "1", "-0.0000"]),
+        ParseError::ZeroAmount
+    ));
+}
+
+#[test]
+fn deserialize_rejects_amounts_beyond_u128_during_accumulation() {
+    let err = parse_error(&[
+        "deposit",
+        "1",
+        "1",
+        "340282366920938463463374607431768211456",
+    ]);
+
+    assert!(
+        matches!(err, ParseError::AmountOverflow(value) if value == "340282366920938463463374607431768211456")
+    );
+}
+
+#[test]
+fn log_skip_writes_the_row_number_and_reason() {
+    let mut log = Vec::new();
+
+    log_skip(&mut log, 4, crate::balances::Reason::Duplicate);
+
+    assert_eq!(
+        String::from_utf8(log).expect("log should be UTF-8"),
+        "row 4: duplicate\n"
+    );
+}
+
+#[test]
+fn log_skip_ignores_writer_failures() {
+    log_skip(&mut FailingWriter, 1, crate::balances::Reason::Locked);
+}
+
+#[test]
+fn stream_logs_apply_errors() {
+    assert_eq!(
+        process_log("withdrawal,1,1,1.0\n"),
+        "row 1: unknown_client: 1\n"
+    );
+}
+
+#[test]
+fn stream_logs_ignored_reasons() {
+    assert_eq!(
+        process_log("deposit,1,1,1.0\ndeposit,1,1,1.0\n"),
+        "row 2: duplicate\n"
+    );
+    assert_eq!(
+        process_log("deposit,1,1,2.0\ndispute,1,1\nchargeback,1,1\nwithdrawal,1,2,1.0\n"),
+        "row 4: locked\n"
+    );
+}
+
+#[test]
+fn format_amount_handles_negative_fractions() {
+    assert_eq!(format_amount(-1), "-0.0001");
+    assert_eq!(format_amount(-12_340), "-1.234");
+    assert_eq!(format_amount(-10_000), "-1");
+}
+
+#[test]
+fn stream_reports_read_failures() {
+    let mut balances = Balances::new();
+    let mut log = Vec::new();
+
+    let err =
+        stream_transactions(FailingReader, &mut balances, &mut log).expect_err("read should fail");
+
+    assert!(matches!(err, ImportError::Read(_)));
+}
+
+#[test]
+fn write_balances_reports_serialisation_failures() {
+    let mut balances = Balances::new();
+    for client in 0..2_000 {
+        balances.insert_account_for_test(client, account(10_000, 0, false));
+    }
+
+    let err = write_balances(&balances, FailingWriter).expect_err("writer should fail");
+
+    assert!(matches!(err, ImportError::Write(_)));
+}
+
+#[test]
+fn write_balances_reports_flush_failures() {
+    let mut balances = Balances::new();
+    balances.insert_account_for_test(1, account(10_000, 0, false));
+
+    let err = write_balances(&balances, FailingFlush).expect_err("flush should fail");
+
+    assert!(matches!(err, ImportError::Finish(_)));
+}
+
+#[test]
+fn run_reports_open_failures() {
+    let path = std::env::temp_dir().join(format!("payments-missing-{}.csv", std::process::id()));
+    let mut out = Vec::new();
+
+    let err = run(&path, &mut out).expect_err("missing file should fail");
+
+    assert!(matches!(err, ImportError::Open { path: _, source: _ }));
+}
+
+#[test]
+fn run_processes_an_input_file() {
+    let path = std::env::temp_dir().join(format!("payments-run-{}.csv", std::process::id()));
+    std::fs::write(&path, "type,client,tx,amount\ndeposit,1,1,1.5\n")
+        .expect("temp input should write");
+
+    let mut out = Vec::new();
+    let result = run(&path, &mut out);
+    let _ = std::fs::remove_file(&path);
+
+    result.expect("run should succeed");
+    assert_eq!(
+        String::from_utf8(out).expect("output should be UTF-8"),
+        "client,available,held,total,locked\n1,1.5,0,1.5,false\n"
+    );
 }

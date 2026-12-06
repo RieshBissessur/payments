@@ -111,13 +111,14 @@ arithmetic overflow **[clarified]** skips the row (balances untouched).
 | `resolve` | target tx is currently disputed; account not locked | `held -= amount` (total unchanged); tx `disputed = false`. Tx stays in history and can be disputed again (`apply_dispute_resolve_cycle`, `apply_mixed_end_to_end`). |
 | `chargeback` | target tx is currently disputed; account not locked | Deposit: `total -= amount`. Withdrawal: `total += amount`. Either way `held -= amount`. Tx is **removed** from history. Account becomes `locked`. |
 
-**Sufficiency check** — **[clarified]**: every operation that reduces `total`
-(a `withdrawal`, and the chargeback of a deposit) must first verify that
-`total − held` is sufficient to cover the amount, i.e.
-`available ≥ amount` before applying. For a chargeback of a deposit this is
-trivially satisfied — `total` and `held` decrease by the same amount, so
-`available` is unchanged — but the check is performed explicitly before the
-mutation. No operation may drive `available` or `total` negative.
+**Sufficiency check** — **[clarified]**: a `withdrawal` must satisfy
+`available = total − held ≥ amount` before applying; the check collapses into
+the subtraction itself, requiring the remainder to still cover `held`.
+A chargeback of a deposit performs no sufficiency check: it reduces `total`
+and `held` by the same amount, so `available` is unchanged, and the
+subtractions cannot go negative while the invariants hold
+(`total ≥ held`, and `held ≥ amount` for any disputed entry). No operation
+may drive `available` or `total` negative.
 
 Explicitly rejected orderings (all fixture-pinned):
 
@@ -126,12 +127,17 @@ Explicitly rejected orderings (all fixture-pinned):
   later be used by a deposit).
 - `dispute` twice on one tx (`order_dispute_twice`); `resolve` twice
   (`order_resolve_twice`); `resolve` after chargeback
-  (`order_resolve_after_chargeback`); `chargeback` without a prior dispute
+  (`order_resolve_after_chargeback` — the chargeback already removed the tx
+  from history, so the row reports `unknown_tx`, not `locked`);
+  `chargeback` without a prior dispute
   (`order_chargeback_before_dispute` — account is *not* locked).
 - Any transaction for a locked client is ignored — deposits, withdrawals and
   dispute-class rows alike (`apply_locked_ignores_new_transactions`). Other
   clients are unaffected. A chargeback while other txs are still disputed is
-  allowed; remaining held amounts stay on the locked account.
+  allowed; remaining held amounts stay on the locked account. For dispute-class
+  rows the reference check (unknown tx, wrong client) runs **before** the
+  locked check, so a locked client referencing an unknown or foreign
+  transaction reports that reason instead of `locked`.
 - A validated resend of a consumed tx ID is an idempotent no-op
   (`order_idempotent_resent`); the ID is never freed, not even by a chargeback
   (`order_tx_id_permanent_after_chargeback`).
@@ -221,22 +227,32 @@ flowchart TD
     C3 --> HIST
 ```
 
-### 10.3 Resolve / chargeback
+### 10.3 Dispute-class rows (dispute / resolve / chargeback)
+
+All three kinds share one reference check — the target tx must exist in
+history and belong to the row's client — and it runs **before** the locked
+check.
 
 ```mermaid
 flowchart TD
-    R[resolve / chargeback] --> L0{Account locked?}
-    L0 -->|yes| SKIP[Skip: log reason]
-    L0 -->|no| S{Tx currently<br/>disputed?}
-    S -->|no| SKIP
+    R[dispute / resolve / chargeback] --> V{Tx exists in history<br/>and is owned by this client?}
+    V -->|no| SKIP1[Skip: unknown_tx / wrong_client]
+    V -->|yes| L0{Account locked?}
+    L0 -->|yes| SKIP2[Skip: locked]
+    L0 -->|no| S{Dispute state legal?}
+    S -->|no| SKIP3[Skip: already_disputed / not_disputed]
     S -->|yes| K{Kind}
+    K -->|dispute| D1{available >= amount?}
+    D1 -->|no| SKIP4[Skip: insufficient_funds]
+    D1 -->|yes| D2[held += amount<br/>disputed = true]
     K -->|resolve| R1[held -= amount<br/>disputed = false<br/>tx stays in history]
     K -->|chargeback| CB{Original kind}
-    CB -->|deposit| CB1[Sufficiency check:<br/>available >= amount, trivially true] --> CB2[total -= amount<br/>held -= amount]
+    CB -->|deposit| CB2[total -= amount<br/>held -= amount]
     CB -->|withdrawal| CB3[total += amount<br/>held -= amount]
     CB2 --> RM[Remove tx from history<br/>account locked]
     CB3 --> RM
-    R1 --> DONE[Continue stream]
+    D2 --> DONE[Continue stream]
+    R1 --> DONE
     RM --> DONE
 ```
 

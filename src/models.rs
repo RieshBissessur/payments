@@ -108,7 +108,9 @@ pub enum ImportError {
 impl std::fmt::Display for ImportError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Open { path, .. } => write!(f, "could not open input file {path:?}"),
+            Self::Open { path, source } => {
+                write!(f, "could not open input file {path:?}: {source}")
+            }
             Self::Read(_) => write!(f, "reading input failed"),
             Self::Write(_) | Self::Finish(_) => write!(f, "writing output failed"),
         }
@@ -118,10 +120,13 @@ impl std::fmt::Display for ImportError {
 impl std::error::Error for ImportError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Open { source, .. } => Some(source),
+            Self::Open { source, path: _ } => Some(source),
             Self::Read(err) => Some(err),
             Self::Write(err) => Some(err),
             Self::Finish(err) => Some(err),
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

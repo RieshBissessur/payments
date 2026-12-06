@@ -93,3 +93,74 @@ cargo clippy --all-targets --all-features -- -D warnings ✓
 cargo test                                              ✓ 40 passed
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps          ✓
 Smoke-tested the binary: header-only input prints just the header, and invalid rows log to stderr while stdout stays clean
+
+
+## Prompt 
+
+Look at the spec again and lets implement the apply in the balances crate according to the spec. Lets ensure to check for a tx_id being used before attempting the apply. Split it up to one function per transaction kind. Lets ensure we check for amount overflowing or becoming negative  as well as to check for available being sifficient for transactions ie total - held 
+
+## Response
+
+Implemented Balances::apply per the spec.
+
+Changed
+src/balances.rs
+Duplicate tx_id check runs before any state change, only for deposits/withdrawals.
+Locked accounts ignore every transaction kind.
+One private method per kind: apply_deposit, apply_withdrawal, apply_dispute, apply_resolve, apply_chargeback.
+Deposits create an account when absent and use checked_add.
+Withdrawals require available = total − held >= amount.
+Disputes require available funds before moving them into held, preserving total − held >= 0.
+Resolve and chargeback use checked subtraction and reject negative held.
+Chargeback of a withdrawal returns funds to total; chargeback of a deposit reduces total and held equally. The account is then locked and the history entry removed. The ID stays in the seen-set.
+Added ApplyError::InvalidAmount for missing/non-positive monetary amounts, and derived PartialEq, Eq.
+Removed the #[allow(dead_code)] on history, now used.
+src/balances/tests.rs
+Added apply coverage for every kind, duplicate replays, global ID uniqueness, locked accounts, unknown clients/transactions, wrong-client disputes, insufficient funds, held-fund protection, overflow, invalid amounts, dispute/resolve cycles, chargeback of both deposit and withdrawal, and permanent ID consumption.
+Key behaviour
+apply returns Ok(Outcome::Ignored(...)) for valid rows that cannot change state (duplicate, locked, insufficient funds, unknown tx), and Err(ApplyError) for invalid state transitions or arithmetic overflow. stream_transactions already logs both.
+
+For a deposit chargeback I did not use available >= amount: it would incorrectly reject apply_chargeback_deposit_locks, where available is 1.0 and the charged-back amount is 2.5. A deposit chargeback reduces total and held by the same amount, so available is unchanged; the safe checks are that total and held do not go negative.
+
+Verification
+cargo fmt --all -- --check                              ✓
+cargo clippy --all-targets --all-features -- -D warnings ✓
+cargo test                                               ✓ 64 passed
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps           ✓
+Every tests/data/*.input.csv fixture also matches its .expected.csv output.
+
+No commit or push made.
+
+## Prompt
+
+In @tests/ lets write some integration tests to make use of the test data and verifies output ensure all casses pass against current out put
+
+
+## Response
+
+Added fixture-driven integration coverage.
+
+New file
+tests/fixtures.rs
+
+Discovers every tests/data/*.input.csv and pairs it with the matching *.expected.csv.
+Runs each input through the real pipeline:
+Balances::new()
+stream_transactions(...) with an in-memory log writer
+write_balances(...) into an in-memory buffer
+Compares the full balances CSV byte-for-byte with the expected fixture.
+Collects every failure and reports all mismatches in one assertion, rather than stopping at the first.
+Uses CARGO_MANIFEST_DIR, so it works regardless of the test runner’s working directory.
+All 38 fixture pairs pass against the current implementation.
+
+Verification
+cargo fmt --all -- --check                              ✓
+cargo clippy --all-targets --all-features -- -D warnings ✓
+cargo test                                               ✓ 64 unit + 1 integration
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps           ✓
+No commit or push made.
+
+
+## Manual Corrections
+
+The ApplyError struct seems to be redundant and is folded into the Reason struct. Dispute, Resolve and Chargeback tx ownership is updated to be checked before looking to apply transaction details. We ensure the same client who deposited/withdrew is the one who owns the other transaction.

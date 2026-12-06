@@ -3,20 +3,36 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 
-use crate::models::{Account, Amount, ClientId, HistoryEntry, Transaction, TransactionId};
+use crate::models::{
+    Account, Amount, ClientId, HistoryEntry, LedgerKind, Transaction, TransactionId,
+    TransactionKind,
+};
 
-/// Why a validated transaction could not be applied.
-#[derive(Debug)]
+/// Whether a transaction changed the balances.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// Transaction was applied.
+    Applied,
+    /// Transaction was ignored.
+    Ignored(Reason),
+}
+
+/// Why a transaction was ignored.
+#[derive(Debug, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum ApplyError {
-    /// Transaction ID was already consumed.
-    DuplicateTransaction(TransactionId),
+pub enum Reason {
+    /// Transaction ID was already used.
+    Duplicate,
     /// Account is locked.
-    AccountLocked(ClientId),
-    /// Withdrawal referenced an unknown account.
+    Locked,
+    /// Withdrawal exceeds available funds.
+    InsufficientFunds,
+    /// Referenced transaction was never processed.
+    UnknownTx,
+    /// Referenced account does not exist.
     UnknownAccount(ClientId),
-    /// Dispute-class row referenced an unknown transaction.
-    UnknownTransaction(TransactionId),
+    /// A monetary transaction had a missing or non-positive amount.
+    InvalidAmount,
     /// Dispute-class row referenced another client's transaction.
     TransactionNotOwned {
         /// Referenced transaction.
@@ -30,26 +46,19 @@ pub enum ApplyError {
     AlreadyDisputed(TransactionId),
     /// Transaction is not disputed.
     NotDisputed(TransactionId),
-    /// Available funds are insufficient.
-    InsufficientAvailableFunds {
-        /// Available funds.
-        available: Amount,
-        /// Required amount.
-        amount: Amount,
-    },
     /// Arithmetic overflow.
     ArithmeticOverflow,
 }
 
-impl fmt::Display for ApplyError {
+impl fmt::Display for Reason {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::DuplicateTransaction(tx) => {
-                write!(f, "duplicate: transaction {tx} already consumed")
-            }
-            Self::AccountLocked(client) => write!(f, "locked: client {client}"),
+            Self::Duplicate => f.write_str("duplicate"),
+            Self::Locked => f.write_str("locked"),
+            Self::InsufficientFunds => f.write_str("insufficient_funds"),
+            Self::UnknownTx => f.write_str("unknown_tx"),
             Self::UnknownAccount(client) => write!(f, "unknown_client: {client}"),
-            Self::UnknownTransaction(tx) => write!(f, "unknown_tx: {tx}"),
+            Self::InvalidAmount => f.write_str("invalid_amount"),
             Self::TransactionNotOwned {
                 tx,
                 expected,
@@ -60,46 +69,7 @@ impl fmt::Display for ApplyError {
             ),
             Self::AlreadyDisputed(tx) => write!(f, "already_disputed: transaction {tx}"),
             Self::NotDisputed(tx) => write!(f, "not_disputed: transaction {tx}"),
-            Self::InsufficientAvailableFunds { available, amount } => write!(
-                f,
-                "insufficient_funds: available {available}, amount {amount}"
-            ),
             Self::ArithmeticOverflow => f.write_str("arithmetic_overflow"),
-        }
-    }
-}
-
-impl std::error::Error for ApplyError {}
-
-/// Whether a valid transaction changed the balances.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Outcome {
-    /// Transaction was applied.
-    Applied,
-    /// Transaction was ignored.
-    Ignored(Reason),
-}
-
-/// Why a valid transaction was ignored.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Reason {
-    /// Transaction ID was already used.
-    Duplicate,
-    /// Account is locked.
-    Locked,
-    /// Withdrawal exceeds available funds.
-    InsufficientFunds,
-    /// Referenced transaction was never processed.
-    UnknownTx,
-}
-
-impl fmt::Display for Reason {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Duplicate => f.write_str("duplicate"),
-            Self::Locked => f.write_str("locked"),
-            Self::InsufficientFunds => f.write_str("insufficient_funds"),
-            Self::UnknownTx => f.write_str("unknown_tx"),
         }
     }
 }
@@ -108,8 +78,6 @@ impl fmt::Display for Reason {
 #[derive(Debug, Default)]
 pub struct Balances {
     accounts: BTreeMap<ClientId, Account>,
-    // Used once apply is implemented.
-    #[allow(dead_code)]
     history: HashMap<TransactionId, HistoryEntry>,
     seen: HashSet<TransactionId>,
 }
@@ -122,12 +90,46 @@ impl Balances {
 
     /// Applies one validated transaction.
     ///
-    /// # Errors
-    ///
-    /// Returns [`ApplyError`] if a precondition fails or arithmetic overflows.
-    pub fn apply(&mut self, _transaction: &Transaction) -> Result<Outcome, ApplyError> {
-        // TODO: apply transaction types.
-        Ok(Outcome::Applied)
+    /// Returns [`Outcome::Ignored`] with a [`Reason`] when a precondition is
+    /// unmet or arithmetic overflows; balances stay unchanged.
+    pub fn apply(&mut self, transaction: &Transaction) -> Outcome {
+        match transaction.kind {
+            TransactionKind::Deposit | TransactionKind::Withdrawal => {
+                if self.seen.contains(&transaction.tx_id) {
+                    return Outcome::Ignored(Reason::Duplicate);
+                }
+            }
+            TransactionKind::Dispute | TransactionKind::Resolve | TransactionKind::Chargeback => {
+                let Some(entry) = self.history.get(&transaction.tx_id) else {
+                    return Outcome::Ignored(Reason::UnknownTx);
+                };
+
+                if entry.client != transaction.client {
+                    return Outcome::Ignored(Reason::TransactionNotOwned {
+                        tx: transaction.tx_id,
+                        expected: transaction.client,
+                        actual: entry.client,
+                    });
+                }
+            }
+        }
+
+        let locked = match self.accounts.get(&transaction.client) {
+            Some(account) => account.locked,
+            None => false,
+        };
+
+        if locked {
+            return Outcome::Ignored(Reason::Locked);
+        }
+
+        match transaction.kind {
+            TransactionKind::Deposit => self.apply_deposit(transaction),
+            TransactionKind::Withdrawal => self.apply_withdrawal(transaction),
+            TransactionKind::Dispute => self.apply_dispute(transaction),
+            TransactionKind::Resolve => self.apply_resolve(transaction),
+            TransactionKind::Chargeback => self.apply_chargeback(transaction),
+        }
     }
 
     /// Iterates accounts in client order.
@@ -137,9 +139,162 @@ impl Balances {
             .map(|(client, account)| (*client, account))
     }
 
-    /// Returns whether `tx_id` has been consumed.
-    pub fn is_consumed(&self, tx_id: TransactionId) -> bool {
-        self.seen.contains(&tx_id)
+    fn apply_deposit(&mut self, transaction: &Transaction) -> Outcome {
+        let Some(amount) = transaction_amount(transaction) else {
+            return Outcome::Ignored(Reason::InvalidAmount);
+        };
+
+        let account = self.accounts.entry(transaction.client).or_default();
+        let Some(total) = account.total.checked_add(amount) else {
+            return Outcome::Ignored(Reason::ArithmeticOverflow);
+        };
+
+        account.total = total;
+        self.record(transaction, LedgerKind::Deposit, amount);
+        Outcome::Applied
+    }
+
+    fn apply_withdrawal(&mut self, transaction: &Transaction) -> Outcome {
+        let Some(amount) = transaction_amount(transaction) else {
+            return Outcome::Ignored(Reason::InvalidAmount);
+        };
+
+        let Some(account) = self.accounts.get_mut(&transaction.client) else {
+            return Outcome::Ignored(Reason::UnknownAccount(transaction.client));
+        };
+
+        // `available >= amount` collapses into one subtraction: the remainder
+        // must still cover the held funds.
+        let Some(total) = account.total.checked_sub(amount) else {
+            // defensive: underflow cannot happen for validated state
+            return Outcome::Ignored(Reason::ArithmeticOverflow);
+        };
+
+        if total < account.held {
+            return Outcome::Ignored(Reason::InsufficientFunds);
+        }
+
+        account.total = total;
+        self.record(transaction, LedgerKind::Withdrawal, amount);
+        Outcome::Applied
+    }
+
+    fn apply_dispute(&mut self, transaction: &Transaction) -> Outcome {
+        let Some(entry) = self.history.get_mut(&transaction.tx_id) else {
+            return Outcome::Ignored(Reason::UnknownTx);
+        };
+
+        if entry.disputed {
+            return Outcome::Ignored(Reason::AlreadyDisputed(transaction.tx_id));
+        }
+
+        let amount = entry.amount;
+        let Some(account) = self.accounts.get_mut(&transaction.client) else {
+            // unreachable: the history entry implies the account
+            return Outcome::Ignored(Reason::UnknownTx);
+        };
+
+        let Some(available) = account.total.checked_sub(account.held) else {
+            return Outcome::Ignored(Reason::ArithmeticOverflow);
+        };
+
+        if available < amount {
+            return Outcome::Ignored(Reason::InsufficientFunds);
+        }
+
+        let Some(held) = account.held.checked_add(amount) else {
+            return Outcome::Ignored(Reason::ArithmeticOverflow);
+        };
+
+        account.held = held;
+        entry.disputed = true;
+        Outcome::Applied
+    }
+
+    fn apply_resolve(&mut self, transaction: &Transaction) -> Outcome {
+        let Some(entry) = self.history.get_mut(&transaction.tx_id) else {
+            return Outcome::Ignored(Reason::UnknownTx);
+        };
+
+        if !entry.disputed {
+            return Outcome::Ignored(Reason::NotDisputed(transaction.tx_id));
+        }
+
+        let amount = entry.amount;
+        let Some(account) = self.accounts.get_mut(&transaction.client) else {
+            // unreachable: the history entry implies the account
+            return Outcome::Ignored(Reason::UnknownTx);
+        };
+
+        // invariant: held >= amount for any disputed entry.
+        let Some(held) = account.held.checked_sub(amount) else {
+            // defensive: underflow cannot happen while the invariant holds
+            return Outcome::Ignored(Reason::ArithmeticOverflow);
+        };
+
+        account.held = held;
+        entry.disputed = false;
+        Outcome::Applied
+    }
+
+    fn apply_chargeback(&mut self, transaction: &Transaction) -> Outcome {
+        let Some(entry) = self.history.get(&transaction.tx_id) else {
+            return Outcome::Ignored(Reason::UnknownTx);
+        };
+
+        if !entry.disputed {
+            return Outcome::Ignored(Reason::NotDisputed(transaction.tx_id));
+        }
+
+        let amount = entry.amount;
+        let kind = entry.kind;
+        let Some(account) = self.accounts.get_mut(&transaction.client) else {
+            // unreachable: the history entry implies the account
+            return Outcome::Ignored(Reason::UnknownTx);
+        };
+
+        let total = match kind {
+            LedgerKind::Deposit => account.total.checked_sub(amount),
+            LedgerKind::Withdrawal => account.total.checked_add(amount),
+        };
+
+        let Some(total) = total else {
+            // defensive: overflow cannot happen for validated state
+            return Outcome::Ignored(Reason::ArithmeticOverflow);
+        };
+
+        // invariant: held >= amount for any disputed entry.
+        let Some(held) = account.held.checked_sub(amount) else {
+            // defensive: underflow cannot happen while the invariant holds
+            return Outcome::Ignored(Reason::ArithmeticOverflow);
+        };
+
+        account.total = total;
+        account.held = held;
+        account.locked = true;
+        self.history.remove(&transaction.tx_id);
+        Outcome::Applied
+    }
+
+    fn record(&mut self, transaction: &Transaction, kind: LedgerKind, amount: Amount) {
+        self.history.insert(
+            transaction.tx_id,
+            HistoryEntry {
+                client: transaction.client,
+                kind,
+                amount,
+                disputed: false,
+            },
+        );
+        self.seen.insert(transaction.tx_id);
+    }
+}
+
+fn transaction_amount(transaction: &Transaction) -> Option<Amount> {
+    match transaction.amount {
+        Some(amount) if amount > 0 => Some(amount),
+        Some(_) => None,
+        None => None,
     }
 }
 
@@ -148,6 +303,11 @@ impl Balances {
     /// Inserts an account for tests.
     pub(crate) fn insert_account_for_test(&mut self, client: ClientId, account: Account) {
         self.accounts.insert(client, account);
+    }
+
+    /// Returns whether `tx_id` has been consumed.
+    pub(crate) fn is_consumed(&self, tx_id: TransactionId) -> bool {
+        self.seen.contains(&tx_id)
     }
 }
 

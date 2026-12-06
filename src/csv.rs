@@ -5,8 +5,7 @@ use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::Path;
 
-use ::csv as csv_crate;
-use csv_crate::{ReaderBuilder, Trim, WriterBuilder};
+use ::csv::{ReaderBuilder, Trim, WriterBuilder};
 
 use crate::balances::{Balances, Outcome};
 use crate::models::{
@@ -118,9 +117,7 @@ pub fn stream_transactions(
     for (index, record) in reader.byte_records().enumerate() {
         let record = match record {
             Ok(record) => record,
-            Err(err) if matches!(err.kind(), csv_crate::ErrorKind::Io(_)) => {
-                return Err(ImportError::Read(err));
-            }
+            Err(err) if err.is_io_error() => return Err(ImportError::Read(err)),
             Err(err) => {
                 log_skip(&mut log_out, index + 1, &err);
                 continue;
@@ -149,9 +146,8 @@ pub fn stream_transactions(
         };
 
         match balances.apply(&tx) {
-            Ok(Outcome::Applied) => {}
-            Ok(Outcome::Ignored(reason)) => log_skip(&mut log_out, index + 1, &reason),
-            Err(err) => log_skip(&mut log_out, index + 1, &err),
+            Outcome::Applied => {}
+            Outcome::Ignored(reason) => log_skip(&mut log_out, index + 1, &reason),
         }
     }
 
@@ -164,22 +160,22 @@ pub fn stream_transactions(
 ///
 /// Returns [`ParseError`] when the row is malformed or invalid.
 pub fn deserialize_transaction(cells: &[String]) -> Result<Transaction, ParseError> {
-    if cells.len() < 3 || cells.len() > 4 {
-        return Err(ParseError::InvalidFieldCount { count: cells.len() });
-    }
+    let (kind, client, tx_id, amount) = match cells {
+        [kind, client, tx_id, amount] => (kind, client, tx_id, Some(amount)),
+        [kind, client, tx_id] => (kind, client, tx_id, None),
+        _ => return Err(ParseError::InvalidFieldCount { count: cells.len() }),
+    };
 
-    let kind = parse_transaction_kind(cell(cells, 0)?.trim())?;
-
-    if matches!(kind, TransactionKind::Deposit | TransactionKind::Withdrawal) && cells.len() != 4 {
-        return Err(ParseError::InvalidFieldCount { count: cells.len() });
-    }
-
-    let client = parse_client_id(cell(cells, 1)?.trim())?;
-    let tx_id = parse_transaction_id(cell(cells, 2)?.trim())?;
+    let kind = parse_transaction_kind(kind.trim())?;
+    let client = parse_client_id(client.trim())?;
+    let tx_id = parse_transaction_id(tx_id.trim())?;
 
     let amount = match kind {
         TransactionKind::Deposit | TransactionKind::Withdrawal => {
-            Some(parse_amount(cell(cells, 3)?.trim())?)
+            let Some(amount) = amount else {
+                return Err(ParseError::InvalidFieldCount { count: cells.len() });
+            };
+            Some(parse_amount(amount.trim())?)
         }
         TransactionKind::Dispute | TransactionKind::Resolve | TransactionKind::Chargeback => None,
     };
@@ -215,13 +211,6 @@ pub fn write_balances(balances: &Balances, out: impl Write) -> Result<(), Import
     writer.flush().map_err(ImportError::Finish)
 }
 
-fn cell(cells: &[String], index: usize) -> Result<&str, ParseError> {
-    cells
-        .get(index)
-        .map(String::as_str)
-        .ok_or(ParseError::InvalidFieldCount { count: cells.len() })
-}
-
 fn is_header(cells: &[String]) -> bool {
     cells.len() == COLUMNS_IN.len()
         && cells
@@ -251,7 +240,10 @@ fn parse_transaction_kind(value: &str) -> Result<TransactionKind, ParseError> {
 
 fn parse_client_id(value: &str) -> Result<ClientId, ParseError> {
     let value = value.trim();
-    let digits = value.strip_prefix('+').unwrap_or(value);
+    let digits = match value.strip_prefix('+') {
+        Some(digits) => digits,
+        None => value,
+    };
 
     if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
         return Err(ParseError::InvalidClientId(value.to_owned()));
@@ -273,29 +265,34 @@ fn parse_transaction_id(value: &str) -> Result<TransactionId, ParseError> {
 
 fn parse_amount(value: &str) -> Result<Amount, ParseError> {
     let value = value.trim();
-    if value.is_empty() {
-        return Err(ParseError::InvalidAmount(value.to_owned()));
-    }
 
     let (negative, magnitude) = match value.strip_prefix('-') {
         Some(rest) => (true, rest),
-        None => (false, value.strip_prefix('+').unwrap_or(value)),
+        None => match value.strip_prefix('+') {
+            Some(rest) => (false, rest),
+            None => (false, value),
+        },
     };
 
     if magnitude.is_empty() {
         return Err(ParseError::InvalidAmount(value.to_owned()));
     }
 
-    let (whole, fraction) = magnitude.split_once('.').unwrap_or((magnitude, ""));
+    let (whole, fraction) = match magnitude.split_once('.') {
+        Some((whole, fraction)) => (whole, fraction),
+        None => (magnitude, ""),
+    };
 
     if whole.is_empty() && fraction.is_empty() {
         return Err(ParseError::InvalidAmount(value.to_owned()));
     }
+
     if !whole.bytes().all(|byte| byte.is_ascii_digit())
         || !fraction.bytes().all(|byte| byte.is_ascii_digit())
     {
         return Err(ParseError::InvalidAmount(value.to_owned()));
     }
+
     if fraction.len() > 4 {
         return Err(ParseError::AmountPrecision(value.to_owned()));
     }
@@ -315,6 +312,7 @@ fn parse_amount(value: &str) -> Result<Amount, ParseError> {
     for byte in fraction.bytes() {
         fractional = fractional * 10 + u128::from(byte - b'0');
     }
+
     for _ in fraction.len()..4 {
         fractional *= 10;
     }
@@ -326,6 +324,7 @@ fn parse_amount(value: &str) -> Result<Amount, ParseError> {
     if scaled == 0 {
         return Err(ParseError::ZeroAmount);
     }
+
     if negative {
         return Err(ParseError::NegativeAmount(value.to_owned()));
     }
@@ -353,6 +352,7 @@ fn format_amount(amount: Amount) -> String {
     if negative {
         text.insert(0, '-');
     }
+
     text
 }
 
